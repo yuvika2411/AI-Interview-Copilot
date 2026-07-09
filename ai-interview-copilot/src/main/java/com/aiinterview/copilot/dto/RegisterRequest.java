@@ -4,6 +4,8 @@ package com.aiinterview.copilot.dto;
 public class RegisterRequest {
 
     private String name;
+    private String email;
+    private String password;
 
     public String getName() {
         return name;
@@ -21,8 +23,6 @@ public class RegisterRequest {
         this.email = email;
     }
 
-    private String email;
-
     public String getPassword() {
         return password;
     }
@@ -30,6 +30,4 @@ public class RegisterRequest {
     public void setPassword(String password) {
         this.password = password;
     }
-
-    private String password;
 }
