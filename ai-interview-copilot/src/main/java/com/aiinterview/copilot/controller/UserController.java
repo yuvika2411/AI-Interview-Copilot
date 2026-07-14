@@ -2,6 +2,7 @@ package com.aiinterview.copilot.controller;
 
 import com.aiinterview.copilot.dto.RegisterRequest;
 import com.aiinterview.copilot.service.UserService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -14,7 +15,7 @@ public class UserController {
     }
 
     @PostMapping("/register")
-    public String register(@RequestBody RegisterRequest request){
+    public String register(@Valid @RequestBody RegisterRequest request){
         userService.register(request);
         return "User Registered Successfully!";
     }
