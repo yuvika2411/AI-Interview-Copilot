@@ -1,7 +1,11 @@
 package com.aiinterview.copilot.service;
 
+import com.aiinterview.copilot.dto.LoginRequest;
+import com.aiinterview.copilot.dto.LoginResponse;
 import com.aiinterview.copilot.dto.RegisterRequest;
+import com.aiinterview.copilot.dto.RegisterResponse;
 import com.aiinterview.copilot.entity.User;
+import com.aiinterview.copilot.exception.InvalidCredentialsException;
 import com.aiinterview.copilot.repository.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -19,7 +23,7 @@ public class UserService {
         this.passwordEncoder = passwordEncoder;
     }
 
-    public void register(RegisterRequest request){
+    public RegisterResponse register(RegisterRequest request){
         User existingUser = userRepository.findByEmail(request.getEmail());
 
         if (existingUser != null) {
@@ -31,8 +35,28 @@ public class UserService {
         user.setEmail(request.getEmail());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
 
-        userRepository.save(user);
-        System.out.println("User saved successfully!");
+        User savedUser= userRepository.save(user);
+
+        return new RegisterResponse(
+                savedUser.getId(),
+                savedUser.getName(),
+                savedUser.getEmail(),
+                "User Registered Successfully"
+        );
+    }
+
+    public LoginResponse login(LoginRequest request){
+        User user = userRepository.findByEmail(request.getEmail());
+
+        if(user==null){
+            throw new InvalidCredentialsException("Invalid email or password");
+        }
+        if(!passwordEncoder.matches(request.getPassword(), user.getPassword())){
+            throw new InvalidCredentialsException("Invalid email or password");
+        }
+        return new LoginResponse(
+                "User Logged In Successfully"
+        );
     }
 
 
