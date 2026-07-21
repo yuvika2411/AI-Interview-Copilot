@@ -15,12 +15,14 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
 
     public UserService(UserRepository userRepository,
-                       PasswordEncoder passwordEncoder) {
+                       PasswordEncoder passwordEncoder, JwtService jwtService) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtService= jwtService;
     }
 
     public RegisterResponse register(RegisterRequest request){
@@ -54,10 +56,11 @@ public class UserService {
         if(!passwordEncoder.matches(request.getPassword(), user.getPassword())){
             throw new InvalidCredentialsException("Invalid email or password");
         }
+
+        String token = jwtService.generateToken(user.getEmail());
         return new LoginResponse(
+                token,
                 "User Logged In Successfully"
         );
     }
-
-
 }
