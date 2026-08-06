@@ -5,8 +5,9 @@ import com.aiinterview.copilot.dto.LoginResponse;
 import com.aiinterview.copilot.dto.RegisterRequest;
 import com.aiinterview.copilot.dto.RegisterResponse;
 import com.aiinterview.copilot.entity.User;
-import com.aiinterview.copilot.exception.InvalidCredentialsException;
 import com.aiinterview.copilot.repository.UserRepository;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -16,13 +17,17 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final AuthenticationManager authenticationManager;
 
     public UserService(UserRepository userRepository,
-                       PasswordEncoder passwordEncoder, JwtService jwtService) {
+                       PasswordEncoder passwordEncoder,
+                       JwtService jwtService,
+                       AuthenticationManager authenticationManager) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
-        this.jwtService= jwtService;
+        this.jwtService = jwtService;
+        this.authenticationManager = authenticationManager;
     }
 
     public RegisterResponse register(RegisterRequest request){
@@ -48,16 +53,16 @@ public class UserService {
     }
 
     public LoginResponse login(LoginRequest request){
+        authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(
+                        request.getEmail(),
+                        request.getPassword()
+                )
+        );
+
         User user = userRepository.findByEmail(request.getEmail());
-
-        if(user==null){
-            throw new InvalidCredentialsException("Invalid email or password");
-        }
-        if(!passwordEncoder.matches(request.getPassword(), user.getPassword())){
-            throw new InvalidCredentialsException("Invalid email or password");
-        }
-
         String token = jwtService.generateToken(user.getEmail());
+
         return new LoginResponse(
                 token,
                 "User Logged In Successfully"

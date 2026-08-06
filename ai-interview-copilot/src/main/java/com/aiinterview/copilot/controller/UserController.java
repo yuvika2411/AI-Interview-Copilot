@@ -34,6 +34,11 @@ public class UserController {
                 .status((HttpStatus.OK))
                 .body(loginResponse);
     }
+
+    @GetMapping("/profile")
+    public String profile() {
+        return "JWT Authentication Successful";
+    }
 }
 
 
