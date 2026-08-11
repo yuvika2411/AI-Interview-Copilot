@@ -39,7 +39,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/api/users/register",
-                                "/api/users/login"
+                                "/api/users/login",
+                                "/api/users/resume/parse",
+                                "/api/users/gemini-test",
+                                "/api/users/resume/analyze"
                         ).permitAll()
                         .anyRequest().authenticated()
                 )

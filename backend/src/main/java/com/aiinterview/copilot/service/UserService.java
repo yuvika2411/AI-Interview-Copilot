@@ -73,7 +73,8 @@ public class UserService {
         return new ProfileResponse(
                 user.getId(),
                 user.getName(),
-                user.getEmail()
+                user.getEmail(),
+                user.getResumeUrl()
         );
     }
 
@@ -84,7 +85,8 @@ public class UserService {
             return new ProfileResponse(
                     updatedUser.getId(),
                     updatedUser.getName(),
-                    updatedUser.getEmail()
+                    updatedUser.getEmail(),
+                    updatedUser.getResumeUrl()
             );
     }
 
