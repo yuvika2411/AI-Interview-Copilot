@@ -110,7 +110,9 @@ public class ResumeService {
         String resumeText = resumeParserService.extractText(file);
         ResumeAnalysisResponse analysis = geminiService.analyzeResume(resumeText);
 
-        ResumeAnalysis resumeAnalysis = new ResumeAnalysis();
+        ResumeAnalysis resumeAnalysis = resumeAnalysisRepository
+                        .findByUserId(user.getId())
+                        .orElseGet(ResumeAnalysis::new);
 
         resumeAnalysis.setUserId(user.getId());
 
@@ -123,11 +125,36 @@ public class ResumeService {
         resumeAnalysis.setCertifications(analysis.getCertifications());
         resumeAnalysis.setAchievements(analysis.getAchievements());
 
-        Optional<ResumeAnalysis> existingAnalysis =
-                resumeAnalysisRepository.findByUserId(user.getId());
-
         resumeAnalysisRepository.save(resumeAnalysis);
 
         return analysis;
     }
+
+    public ResumeAnalysisResponse getResumeAnalysis(User user){
+        ResumeAnalysis resumeAnalysis= resumeAnalysisRepository
+                .findByUserId(user.getId())
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Resume analysis not found"
+                        )
+                );
+
+        return convertToResponse(resumeAnalysis);
+    }
+
+    private ResumeAnalysisResponse convertToResponse(
+            ResumeAnalysis analysis) {
+
+        return new ResumeAnalysisResponse(
+                analysis.getName(),
+                analysis.getEmail(),
+                analysis.getSkills(),
+                analysis.getEducation(),
+                analysis.getExperience(),
+                analysis.getProjects(),
+                analysis.getCertifications(),
+                analysis.getAchievements()
+        );
+    }
+
 }

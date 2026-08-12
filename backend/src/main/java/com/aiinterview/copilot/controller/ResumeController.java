@@ -86,6 +86,21 @@ public class ResumeController {
         );
     }
 
+    @GetMapping("/resume/analysis")
+    public ResponseEntity<ResumeAnalysisResponse> getResumeAnalysis(){
+        Authentication authentication =
+                SecurityContextHolder
+                        .getContext()
+                        .getAuthentication();
+
+        User user = (User) authentication.getPrincipal();
+
+        ResumeAnalysisResponse analysis =
+                resumeService.getResumeAnalysis(user);
+
+        return ResponseEntity.ok(analysis);
+    }
+
 
 
 }
