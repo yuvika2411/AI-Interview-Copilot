@@ -1,6 +1,8 @@
 package com.aiinterview.copilot.service;
 
 import com.aiinterview.copilot.dto.ResumeAnalysisResponse;
+import com.aiinterview.copilot.dto.ResumeFeedbackResponse;
+import com.aiinterview.copilot.entity.ResumeAnalysis;
 import com.google.genai.Client;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -107,4 +109,55 @@ public class GeminiService {
                 ResumeAnalysisResponse.class
         );
     }
+
+    public ResumeFeedbackResponse generateResumeFeedback(
+            ResumeAnalysis analysis) throws IOException {
+
+        String resumeData = objectMapper.writeValueAsString(analysis);
+
+        var response = client.models.generateContent(
+                "gemini-2.5-flash",
+                """
+                Analyze the following structured resume data.
+    
+                Generate personalized career feedback based ONLY on the
+                information present in the resume.
+    
+                Provide:
+                - strengths
+                - weaknesses
+                - suggestions
+                - skillGaps
+    
+                Guidelines:
+                - Strengths should be supported by the candidate's resume.
+                - Weaknesses should be realistic and constructive.
+                - Suggestions should be practical and actionable.
+                - Skill gaps should identify useful skills the candidate
+                  can develop based on their current profile.
+                - Do not invent experience, skills, certifications, or achievements.
+                - Return ONLY valid JSON.
+                - Do not use markdown.
+                - Do not add explanations.
+                - Use empty arrays [] if there is no relevant information.
+    
+                JSON format:
+                {
+                  "strengths": [],
+                  "weaknesses": [],
+                  "suggestions": [],
+                  "skillGaps": []
+                }
+    
+                Resume Data:
+                """ + resumeData,
+                null
+        );
+
+        return objectMapper.readValue(
+                response.text(),
+                ResumeFeedbackResponse.class
+        );
+    }
+
 }

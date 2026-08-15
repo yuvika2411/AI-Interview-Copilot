@@ -1,6 +1,7 @@
 package com.aiinterview.copilot.service;
 
 import com.aiinterview.copilot.dto.ResumeAnalysisResponse;
+import com.aiinterview.copilot.dto.ResumeFeedbackResponse;
 import com.aiinterview.copilot.dto.ResumeUploadResponse;
 import com.aiinterview.copilot.entity.ResumeAnalysis;
 import com.aiinterview.copilot.entity.User;
@@ -10,7 +11,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class ResumeService {
@@ -155,6 +155,21 @@ public class ResumeService {
                 analysis.getCertifications(),
                 analysis.getAchievements()
         );
+    }
+
+    public ResumeFeedbackResponse generateResumeFeedback(User user)
+            throws IOException {
+
+        ResumeAnalysis analysis =
+                resumeAnalysisRepository
+                        .findByUserId(user.getId())
+                        .orElseThrow(() ->
+                                new IllegalArgumentException(
+                                        "Resume analysis not found"
+                                )
+                        );
+
+        return geminiService.generateResumeFeedback(analysis);
     }
 
 }

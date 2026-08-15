@@ -1,6 +1,7 @@
 package com.aiinterview.copilot.controller;
 
 import com.aiinterview.copilot.dto.ResumeAnalysisResponse;
+import com.aiinterview.copilot.dto.ResumeFeedbackResponse;
 import com.aiinterview.copilot.dto.ResumeUploadResponse;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.service.GeminiService;
@@ -101,6 +102,22 @@ public class ResumeController {
         return ResponseEntity.ok(analysis);
     }
 
+    @GetMapping("/resume/feedback")
+    public ResponseEntity<ResumeFeedbackResponse> getResumeFeedback()
+            throws IOException {
 
+        Authentication authentication =
+                SecurityContextHolder
+                        .getContext()
+                        .getAuthentication();
+
+        User user = (User) authentication.getPrincipal();
+
+        ResumeFeedbackResponse feedback =
+                resumeService.generateResumeFeedback(user);
+
+        return ResponseEntity.ok(feedback);
+
+    }
 
 }
