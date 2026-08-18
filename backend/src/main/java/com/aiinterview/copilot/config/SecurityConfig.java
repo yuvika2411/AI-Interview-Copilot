@@ -43,8 +43,7 @@ public class SecurityConfig {
                                 "/api/users/resume/parse",
                                 "/api/users/gemini-test",
                                 "/api/users/resume/analyze"
-                        ).permitAll()
-                        .anyRequest().authenticated()
+                        ).permitAll().anyRequest().authenticated()
                 )
 
                 .addFilterBefore(
@@ -63,8 +62,7 @@ public class SecurityConfig {
     @Bean
     public AuthenticationProvider authenticationProvider() {
 
-        DaoAuthenticationProvider provider =
-                new DaoAuthenticationProvider();
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
 
         provider.setUserDetailsService(customUserDetailsService);
         provider.setPasswordEncoder(passwordEncoder());

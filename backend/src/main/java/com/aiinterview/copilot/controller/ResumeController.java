@@ -13,6 +13,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
+import com.aiinterview.copilot.dto.InterviewQuestionResponse;
+import com.aiinterview.copilot.dto.InterviewAnswerRequest;
+import com.aiinterview.copilot.dto.InterviewAnswerEvaluationResponse;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/users")
@@ -117,7 +121,41 @@ public class ResumeController {
                 resumeService.generateResumeFeedback(user);
 
         return ResponseEntity.ok(feedback);
+    }
 
+    @GetMapping("/interview/questions")
+    public ResponseEntity<List<InterviewQuestionResponse>>
+    generateInterviewQuestions() throws IOException {
+
+        Authentication authentication =
+                SecurityContextHolder
+                        .getContext()
+                        .getAuthentication();
+
+        User user =
+                (User) authentication.getPrincipal();
+
+        List<InterviewQuestionResponse> questions =
+                resumeService.generateInterviewQuestions(user);
+
+        return ResponseEntity.ok(questions);
+    }
+
+    @PostMapping("/interview/evaluate")
+    public ResponseEntity<InterviewAnswerEvaluationResponse>
+    evaluateInterviewAnswer(
+            @RequestBody InterviewAnswerRequest request)
+            throws IOException {
+
+        InterviewAnswerEvaluationResponse evaluation =
+                geminiService.evaluateInterviewAnswer(
+                        request.getQuestion(),
+                        request.getAnswer()
+                );
+
+        return ResponseEntity.ok(evaluation);
     }
 
 }
+
+
