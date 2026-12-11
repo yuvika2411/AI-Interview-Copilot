@@ -1,83 +1,58 @@
 package com.aiinterview.copilot.service;
 
-import com.aiinterview.copilot.entity.User;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
-import java.util.function.Function;
 
 @Service
 public class JwtService {
 
-    @Value("${jwt.secret}")
-    private String secretKey;
+    private final SecretKey signingKey;
+    private final JwtParser parser;
 
-    private SecretKey getSignInKey() {
-        return Keys.hmacShaKeyFor(
-                secretKey.getBytes(StandardCharsets.UTF_8)
-        );
+    public JwtService(@Value("${jwt.secret}") String secret) {
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(secret);
+        } catch (IllegalArgumentException ex) {
+            throw invalidSecret();
+        }
+        if (decoded.length < 32) {
+            throw invalidSecret();
+        }
+        signingKey = Keys.hmacShaKeyFor(decoded);
+        parser = Jwts.parser().verifyWith(signingKey).build();
     }
 
-    public String generateToken(String email) {
+    private IllegalArgumentException invalidSecret() {
+        return new IllegalArgumentException("JWT_SECRET must be Base64 encoding of at least 32 random bytes");
+    }
 
-        return Jwts
-                .builder()
-                .subject(email)
-                .issuedAt(new Date(System.currentTimeMillis()))
-                .expiration(
-                        new Date(System.currentTimeMillis() + 1000L * 60 * 60 * 24)
-                )
-                .signWith(getSignInKey())
+    public String generateToken(String userId) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(userId)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(86_400)))
+                .signWith(signingKey)
                 .compact();
     }
 
-    public <T> T extractClaim(
-            String token,
-            Function<Claims, T> claimsResolver
-    ) {
-        Claims claims = extractAllClaims(token);
-        return claimsResolver.apply(claims);
-    }
-
-    private Claims extractAllClaims(String token) {
-
-        return Jwts
-                .parser()
-                .verifyWith(getSignInKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
-    }
-
-    private boolean isTokenExpired(String token) {
-
-        Date expiration = extractClaim(
-                token,
-                Claims::getExpiration
-        );
-
-        return expiration.before(new Date());
-    }
-
-    public String extractEmail(String token) {
-
-        return extractClaim(
-                token,
-                Claims::getSubject
-        );
-    }
-
-    public boolean isTokenValid(String token, User user) {
-
-        String extractedEmail = extractEmail(token);
-
-        return extractedEmail.equals(user.getEmail())
-                && !isTokenExpired(token);
+    public String extractUserId(String token) {
+        Claims claims = parser.parseSignedClaims(token).getPayload();
+        String subject = claims.getSubject();
+        if (subject == null || subject.isBlank() || claims.getExpiration() == null) {
+            throw new MalformedJwtException("Required token claims are missing");
+        }
+        return subject;
     }
 }

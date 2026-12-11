@@ -1,5 +1,7 @@
 package com.aiinterview.copilot.dto;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -11,8 +13,16 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ResumeFeedbackResponse {
-    private List<String> strengths;
-    private List<String> weaknesses;
-    private List<String> suggestions;
-    private List<String> skillGaps;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> strengths;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> weaknesses;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> suggestions;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> skillGaps;
 }

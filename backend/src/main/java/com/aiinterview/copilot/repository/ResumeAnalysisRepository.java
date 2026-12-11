@@ -7,4 +7,5 @@ import java.util.Optional;
 
 public interface ResumeAnalysisRepository extends MongoRepository<ResumeAnalysis,String> {
     Optional<ResumeAnalysis> findByUserId(String userId);
+    void deleteByUserId(String userId);
 }
