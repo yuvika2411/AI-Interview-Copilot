@@ -28,7 +28,7 @@ class KnowledgeRetrievalServiceTests {
         when(collection.find(any(org.bson.conversions.Bson.class))).thenReturn(found);
         when(found.projection(any(org.bson.conversions.Bson.class))).thenReturn(found);
         when(gemini.embed(anyString(), eq(2), eq("RETRIEVAL_DOCUMENT"), anyString())).thenReturn(List.of(0.4, 0.5));
-        var lookup = new KnowledgeRetrievalService(mongo, gemini, new ObjectMapper(), "gemini-embedding-001", 2);
+        var lookup = new KnowledgeRetrievalService(mongo, gemini, new ObjectMapper(), "gemini-embedding-001", 2, "test-vector", 0.65);
         assertThat(lookup.corpus()).hasSize(20);
         assertThat(lookup.ingest()).isEqualTo(new KnowledgeRetrievalService.Ingestion(20, 0));
         var saved = ArgumentCaptor.forClass(Document.class);

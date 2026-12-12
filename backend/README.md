@@ -120,3 +120,7 @@ java -jar target/ai-interview-copilot-0.0.1-SNAPSHOT.jar --rag.command=ingest --
 ```
 
 The command upserts embeddings into `java_interview_knowledge` and reports how many chunks were updated or skipped. It skips matching content fingerprints and embedding profiles. Increment the content version when editing a chunk. Run ingestion with a single writer. `RAG_EMBEDDING_MODEL` defaults to `gemini-embedding-001` and `RAG_DIMENSIONS` defaults to `768`. Changing either setting re-embeds the corpus.
+
+## Atlas index for Java interview knowledge
+
+After ingestion, create an Atlas Vector Search index named `java_interview_vector` on `java_interview_knowledge` using `src/main/resources/rag/atlas-index-768.json`. Match its dimensions to `RAG_DIMENSIONS` and wait for the index to become queryable. Configure its name with `RAG_VECTOR_INDEX` and the score cutoff with `RAG_MINIMUM_SCORE` (default `0.65`). The search filters by topic and embedding profile, requests three results, and preserves their relevance order after applying the score cutoff.
