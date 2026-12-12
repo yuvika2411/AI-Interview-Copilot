@@ -49,6 +49,10 @@ final class JavaBackendInterview {
                         .map(JavaBackendInterview::questionContext).toList());
     }
 
+    static boolean isTopic(String name) {
+        return Arrays.stream(Topic.values()).anyMatch(topic -> topic.name().equals(name));
+    }
+
     private static List<String> signals(String text) {
         if (text == null || text.isBlank()) {
             return List.of();
