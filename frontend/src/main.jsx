@@ -6,6 +6,7 @@ import '@fontsource/inter/latin-600.css'
 import '@fontsource/inter/latin-700.css'
 import '@fontsource/space-grotesk/latin-600.css'
 import '@fontsource/space-grotesk/latin-700.css'
+import InterviewSetup from './InterviewSetup.jsx'
 import './index.css'
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
@@ -95,11 +96,7 @@ function App() {
       <main className="studio-form" aria-labelledby="screen-title">
         <div className="auth-shell">
           {session ? (
-            <>
-              <h1 id="screen-title" tabIndex={-1} ref={(node) => node?.focus()} className="auth-title">Signed in</h1>
-              <p className="auth-intro">{session.email}</p>
-              <button type="button" className="action-button auth-actions" onClick={() => setSession(null)}>Sign out</button>
-            </>
+            <InterviewSetup apiBase={apiBase} session={session} onSignOut={() => setSession(null)} />
           ) : (
             <>
               <h1 id="screen-title" className="auth-title">Sign in</h1>
