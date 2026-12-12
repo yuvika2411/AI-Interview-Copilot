@@ -42,8 +42,10 @@ public class GeminiService {
     private static final Map<String, Object> QUESTION_SCHEMA = objectOf(Map.of(
             "question", TEXT, "category", TEXT,
             "difficulty", Map.of("type", "string", "enum", List.of("Easy", "Medium", "Hard"))));
+    private static final Map<String, Object> RUBRIC_SCORE = Map.of("type", "integer");
     private static final Map<String, Object> EVALUATION_SCHEMA = objectOf(Map.of(
-            "score", Map.of("type", "integer", "minimum", 0, "maximum", 10),
+            "rubricScores", objectOf(Map.of("correctness", RUBRIC_SCORE, "relevance", RUBRIC_SCORE,
+                    "clarity", RUBRIC_SCORE, "completeness", RUBRIC_SCORE)),
             "strengths", TEXT_LIST, "weaknesses", TEXT_LIST, "feedback", TEXT, "improvedAnswer", TEXT));
     private static final Map<String, Object> FEEDBACK_SCHEMA = objectOf(Map.of(
             "strengths", TEXT_LIST, "weaknesses", TEXT_LIST, "suggestions", TEXT_LIST, "skillGaps", TEXT_LIST));
@@ -212,7 +214,7 @@ public class GeminiService {
             """ + objectMapper.writeValueAsString(answer) + """
 
             Provide:
-            - score from 0 to 10
+            - rubricScores: four required integer scores from 0 to 10
             - strengths
             - weaknesses
             - feedback
@@ -221,8 +223,12 @@ public class GeminiService {
             Guidelines:
             - Evaluate only the given answer.
             - Do not invent information about the candidate.
-            - Score the answer based on correctness, relevance,
-              clarity and completeness.
+            - Score each dimension separately. Use 0 when the dimension is absent or entirely deficient,
+              and 10 when the answer fully meets that dimension.
+            - Correctness: technical accuracy and sound reasoning.
+            - Relevance: how directly it answers the question.
+            - Clarity: organization and precision of the explanation.
+            - Completeness: coverage of the main parts of the question.
             - Provide constructive feedback.
             - The improvedAnswer should be a stronger version
               of the candidate's answer.

@@ -2,6 +2,8 @@ package com.aiinterview.copilot.service;
 
 import com.aiinterview.copilot.dto.InterviewAnswerEvaluationResponse;
 import com.aiinterview.copilot.dto.InterviewAnswerRequest;
+import com.aiinterview.copilot.dto.InterviewRubricScores;
+import com.aiinterview.copilot.entity.InterviewAnswer;
 import com.aiinterview.copilot.dto.InterviewQuestionResponse;
 import com.aiinterview.copilot.entity.Interview;
 import com.aiinterview.copilot.entity.ResumeAnalysis;
@@ -19,6 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.SliceImpl;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.convert.MappingMongoConverter;
+import org.springframework.data.mongodb.core.convert.MongoCustomConversions;
+import org.springframework.data.mongodb.core.convert.NoOpDbRefResolver;
+import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
@@ -81,7 +87,7 @@ class InterviewServiceTests {
         when(gemini.generateNextInterviewQuestion(anyString(), anyString()))
                 .thenReturn(new InterviewQuestionResponse("Next?", "Java", "Medium"));
         var evaluation = new InterviewAnswerEvaluationResponse();
-        evaluation.setScore(8);
+        evaluation.setRubricScores(new InterviewRubricScores(9, 8, 7, 7));
         evaluation.setFeedback("Good");
         when(gemini.evaluateInterviewAnswer(anyString(), anyString())).thenAnswer(call -> {
             assertThat(stored.get().getAnswers().getLast().getStatus()).isEqualTo("PENDING");
@@ -107,12 +113,15 @@ class InterviewServiceTests {
 
         var results = service.results(owner, "session");
         assertThat(results.completedAt()).isNotNull();
-        assertThat(results.overallScore()).isEqualTo(8);
+        assertThat(results.overallScore()).isEqualTo(7.75);
         assertThat(results.answers()).extracting(answer -> answer.getQuestionId()).containsExactly(firstId, secondId);
         assertThat(results.answers()).allSatisfy(answer -> {
             assertThat(answer.getSubmittedAt()).isNotNull();
             assertThat(answer.getEvaluatedAt()).isNotNull();
             assertThat(answer.getFeedback()).isEqualTo("Good");
+            assertThat(answer.getScore()).isEqualTo(7.75);
+            assertThat(answer.getRubricVersion()).isEqualTo("v1");
+            assertThat(answer.getRubricScores()).isEqualTo(new InterviewRubricScores(9, 8, 7, 7));
         });
         verify(gemini, times(2)).evaluateInterviewAnswer(anyString(), anyString());
     }
@@ -161,7 +170,7 @@ class InterviewServiceTests {
     void persistsAnswerAndRetriesFailedEvaluationThenResumesFromSavedEvaluation() throws Exception {
         String id = service.startInterview(owner, 2, null, null).getNextQuestion().getQuestionId();
         var evaluation = new InterviewAnswerEvaluationResponse();
-        evaluation.setScore(7);
+        evaluation.setRubricScores(new InterviewRubricScores(8, 6, 7, 7));
         doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE)).doReturn(evaluation)
                 .when(gemini).evaluateInterviewAnswer(anyString(), anyString());
         when(gemini.generateNextInterviewQuestion(anyString(), anyString()))
@@ -177,7 +186,7 @@ class InterviewServiceTests {
         stored.get().setQuestionStartedAt(LocalDateTime.now().minusMinutes(3));
         allowRetry();
         assertStatus(HttpStatus.GATEWAY_TIMEOUT, () -> service.retry(owner, "session", id));
-        assertThat(service.results(owner, "session").answers().getFirst().getScore()).isEqualTo(7);
+        assertThat(service.results(owner, "session").answers().getFirst().getScore()).isEqualTo(7.0);
         allowRetry();
         assertThat(service.retry(owner, "session", id).getNextQuestion().getQuestion()).isEqualTo("Retry?");
         assertThat(service.results(owner, "session").answers()).hasSize(1);
@@ -198,7 +207,8 @@ class InterviewServiceTests {
         assertThat(before.questions()).hasSize(1);
         assertThat(before.answers()).hasSize(1);
         assertThat(saved.getStatus()).isEqualTo("EVALUATED");
-        assertThat(saved.getScore()).isEqualTo(8);
+        assertThat(saved.getScore()).isEqualTo(7.75);
+        assertThat(saved.getRubricVersion()).isEqualTo("v1");
         assertThat(saved.getEvaluatedAt()).isNotNull();
         assertStatus(HttpStatus.CONFLICT, () -> service.retry(owner, "session", questionId));
         verify(gemini, times(1)).evaluateInterviewAnswer("First?", "An answer");
@@ -218,11 +228,36 @@ class InterviewServiceTests {
         assertThat(finished.getEvaluatedAt()).isEqualTo(saved.getEvaluatedAt());
         assertThat(finished.getScore()).isEqualTo(saved.getScore());
         assertThat(finished.getFeedback()).isEqualTo(saved.getFeedback());
+        assertThat(finished.getRubricScores()).isEqualTo(saved.getRubricScores());
+        assertThat(finished.getRubricVersion()).isEqualTo(saved.getRubricVersion());
         assertStatus(HttpStatus.CONFLICT, () -> service.retry(owner, "session", questionId));
         verify(gemini, times(1)).evaluateInterviewAnswer("First?", "An answer");
         verify(gemini, times(2)).generateNextInterviewQuestion("First?", "An answer");
     }
 
+
+    @Test
+    void olderMongoResultsKeepTheirSavedScoresAndOmitRubricFields() throws Exception {
+        var conversions = MongoCustomConversions.create(adapter -> {});
+        var context = new MongoMappingContext();
+        context.setSimpleTypeHolder(conversions.getSimpleTypeHolder());
+        var converter = new MappingMongoConverter(NoOpDbRefResolver.INSTANCE, context);
+        converter.setCustomConversions(conversions);
+        converter.afterPropertiesSet();
+        Interview old = converter.read(Interview.class, new Document("_id", "session")
+                .append("userId", "owner").append("status", "COMPLETED").append("overallScore", 7.5)
+                .append("totalQuestions", 2).append("answeredQuestions", 2)
+                .append("answers", List.of(new Document("score", 7), new Document("score", 8))));
+        stored.set(old);
+
+        var result = service.results(owner, "session");
+        assertThat(result.overallScore()).isEqualTo(7.5);
+        assertThat(result.answers()).extracting(InterviewAnswer::getScore).containsExactly(7.0, 8.0);
+        var json = mapper.valueToTree(result);
+        assertThat(json.path("answers").get(0).has("rubricScores")).isFalse();
+        assertThat(json.path("answers").get(0).has("rubricVersion")).isFalse();
+        verify(gemini, never()).evaluateInterviewAnswer(anyString(), anyString());
+    }
 
     @Test
     void concurrentSubmissionsWithSameRevisionOnlyEvaluateOnce() throws Exception {

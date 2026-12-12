@@ -218,7 +218,7 @@ public class InterviewService {
 
             if (interview.getAnsweredQuestions() == interview.getTotalQuestions()) {
                 interview.setOverallScore(interview.getAnswers().stream()
-                        .mapToInt(InterviewAnswer::getScore).average().orElse(0));
+                        .mapToDouble(InterviewAnswer::getScore).average().orElse(0));
                 interview.setStatus(COMPLETED);
                 interview.setCompletedAt(now());
                 interview.setQuestionStartedAt(null);
@@ -248,7 +248,10 @@ public class InterviewService {
 
     private void evaluate(InterviewAnswer answer) throws IOException {
         var evaluation = geminiService.evaluateInterviewAnswer(answer.getQuestion(), answer.getAnswer());
-        answer.setScore(evaluation.getScore());
+        InterviewRubricScores rubric = evaluation.getRubricScores();
+        answer.setScore(rubric.average());
+        answer.setRubricScores(rubric);
+        answer.setRubricVersion(InterviewRubricScores.VERSION);
         answer.setStrengths(evaluation.getStrengths());
         answer.setWeaknesses(evaluation.getWeaknesses());
         answer.setFeedback(evaluation.getFeedback());

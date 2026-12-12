@@ -7,6 +7,7 @@ import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.repository.InterviewRepository;
 import com.aiinterview.copilot.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.validation.Validation;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -40,19 +41,33 @@ class BackendValidationTests {
     }
 
     @Test
-    void validatesGeminiFieldsAndScoresWithoutSendingRequests() {
+    void validatesEveryRequiredGeminiRubricScoreWithoutSendingRequests() throws Exception {
         var mapper = new ObjectMapper();
         try (var validation = Validation.buildDefaultValidatorFactory()) {
             var service = new GeminiService("synthetic-test-key", "test-model", 500, mapper, validation.getValidator());
             var evaluation = mapper.constructType(InterviewAnswerEvaluationResponse.class);
-            String template = """
-                    {%s"strengths":[],"weaknesses":[],"feedback":"Useful","improvedAnswer":"Example"}
-                    """;
-            InterviewAnswerEvaluationResponse valid = service.parseResponse(template.formatted("\"score\":0,"), evaluation);
-            assertThat(valid.getScore()).isZero();
-            for (String invalid : new String[]{"", "broken", "null", template.formatted(""),
-                    template.formatted("\"score\":11,"), template.formatted("\"score\":2.7,"),
-                    template.formatted("\"score\":\"4\","), validJsonWithNonTextFeedback(template), template.formatted("\"score\":10,") + "{}"}) {
+            var payload = (ObjectNode) mapper.readTree("""
+                    {"rubricScores":{"correctness":0,"relevance":10,"clarity":7,"completeness":8},
+                    "strengths":[],"weaknesses":[],"feedback":"Useful","improvedAnswer":"Example"}
+                    """);
+            InterviewAnswerEvaluationResponse valid = service.parseResponse(payload.toString(), evaluation);
+            assertThat(valid.getRubricScores().average()).isEqualTo(6.25);
+
+            for (String field : java.util.List.of("correctness", "relevance", "clarity", "completeness")) {
+                var missing = payload.deepCopy();
+                ((ObjectNode) missing.get("rubricScores")).remove(field);
+                assertBadGeminiResponse(() -> service.parseResponse(missing.toString(), evaluation));
+                for (String raw : java.util.List.of("null", "-1", "11", "2.7", "\"4\"")) {
+                    var invalid = payload.deepCopy();
+                    ((ObjectNode) invalid.get("rubricScores")).set(field, mapper.readTree(raw));
+                    assertBadGeminiResponse(() -> service.parseResponse(invalid.toString(), evaluation));
+                }
+            }
+            var missingRubric = payload.deepCopy();
+            missingRubric.remove("rubricScores");
+            var malformedFeedback = payload.deepCopy().put("feedback", 3);
+            for (String invalid : java.util.List.of("", "broken", "null", missingRubric.toString(),
+                    malformedFeedback.toString(), payload + "{}")) {
                 assertBadGeminiResponse(() -> service.parseResponse(invalid, evaluation));
             }
             assertBadGeminiResponse(() -> service.parseResponse("""
@@ -98,10 +113,6 @@ class BackendValidationTests {
         order.verify(resumes, times(2)).deleteResume(user);
         order.verify(interviews).deleteByUserId("user-id");
         order.verify(users).deleteById("user-id");
-    }
-
-    private String validJsonWithNonTextFeedback(String template) {
-        return template.formatted("\"score\":4,").replace("\"Useful\"", "3");
     }
 
     private void assertBadGeminiResponse(org.assertj.core.api.ThrowableAssert.ThrowingCallable operation) {

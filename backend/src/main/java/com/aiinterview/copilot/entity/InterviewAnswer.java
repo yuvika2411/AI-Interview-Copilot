@@ -1,6 +1,8 @@
 package com.aiinterview.copilot.entity;
 
 import lombok.Data;
+import com.aiinterview.copilot.dto.InterviewRubricScores;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -10,7 +12,11 @@ public class InterviewAnswer {
 
     private String question;
     private String answer;
-    private Integer score;
+    private Double score;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InterviewRubricScores rubricScores;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String rubricVersion;
     private String questionId;
     private LocalDateTime submittedAt;
     private LocalDateTime evaluatedAt;
