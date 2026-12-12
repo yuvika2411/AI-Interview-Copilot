@@ -11,6 +11,8 @@ import com.aiinterview.copilot.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.Map;
 
@@ -42,29 +44,7 @@ public class ResumeService {
             MultipartFile file
     ) throws IOException {
 
-        if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "Resume file is required"
-            );
-        }
-
-        // Maximum file size - 10 MB
-        if (file.getSize() > 10 * 1024 * 1024) {
-            throw new IllegalArgumentException(
-                    "Resume file size must not exceed 10 MB"
-            );
-        }
-
-        // Allowed file types
-        String contentType = file.getContentType();
-
-        if (contentType == null ||
-                !contentType.equals("application/pdf")) {
-
-            throw new IllegalArgumentException(
-                    "Only PDF files are allowed"
-            );
-        }
+        resumeParserService.validatePdf(file);
 
         Map<String, Object> uploadResult =
                 cloudinaryService.uploadResume(
@@ -96,20 +76,20 @@ public class ResumeService {
 
     public void deleteResume(User user) throws IOException {
 
-        if (user.getResumeUrl() == null ||
-                user.getResumePublicId() == null) {
-            throw new IllegalArgumentException("Resume does not exist");
+        if (user.getResumePublicId() != null) {
+            cloudinaryService.deleteResume(user.getResumePublicId());
+            user.setResumeUrl(null);
+            user.setResumePublicId(null);
+            userRepository.save(user);
         }
-
-        cloudinaryService.deleteResume(user.getResumePublicId());
-        user.setResumeUrl(null);
-        user.setResumePublicId(null);
-
-        userRepository.save(user);
+        resumeAnalysisRepository.deleteByUserId(user.getId());
     }
 
     public ResumeAnalysisResponse analyzeResume( User user, MultipartFile file) throws IOException {
         String resumeText = resumeParserService.extractText(file);
+        if (resumeText.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Resume has no extractable text");
+        }
         ResumeAnalysisResponse analysis = geminiService.analyzeResume(resumeText);
 
         ResumeAnalysis resumeAnalysis = resumeAnalysisRepository
@@ -136,9 +116,7 @@ public class ResumeService {
         ResumeAnalysis resumeAnalysis= resumeAnalysisRepository
                 .findByUserId(user.getId())
                 .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Resume analysis not found"
-                        )
+                        new ResponseStatusException(HttpStatus.NOT_FOUND, "Resume analysis not found")
                 );
 
         return convertToResponse(resumeAnalysis);
@@ -166,9 +144,7 @@ public class ResumeService {
                 resumeAnalysisRepository
                         .findByUserId(user.getId())
                         .orElseThrow(() ->
-                                new IllegalArgumentException(
-                                        "Resume analysis not found"
-                                )
+                                new ResponseStatusException(HttpStatus.NOT_FOUND, "Resume analysis not found")
                         );
 
         return geminiService.generateResumeFeedback(analysis);
@@ -181,9 +157,7 @@ public class ResumeService {
                 resumeAnalysisRepository
                         .findByUserId(user.getId())
                         .orElseThrow(() ->
-                                new IllegalArgumentException(
-                                        "Resume analysis not found"
-                                )
+                                new ResponseStatusException(HttpStatus.NOT_FOUND, "Resume analysis not found")
                         );
 
         return geminiService.generateInterviewQuestions(analysis);

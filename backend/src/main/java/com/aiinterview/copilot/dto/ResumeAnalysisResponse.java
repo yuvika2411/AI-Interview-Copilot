@@ -1,5 +1,8 @@
 package com.aiinterview.copilot.dto;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -9,12 +12,28 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @NoArgsConstructor
 public class ResumeAnalysisResponse {
+    @NotNull
+    @Size(max = 8000)
     private String name;
+    @NotNull
+    @Size(max = 8000)
     private String email;
-    private List<String> skills;
-    private List<ResumeEducation> education;
-    private List<ResumeExperience> experience;
-    private List<ResumeProject> projects;
-    private List<String> certifications;
-    private List<String> achievements;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> skills;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Valid ResumeEducation> education;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Valid ResumeExperience> experience;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Valid ResumeProject> projects;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> certifications;
+    @NotNull
+    @Size(max = 50)
+    private List<@NotNull @Size(max = 2000) String> achievements;
 }

@@ -34,12 +34,15 @@ public class CloudinaryService {
     }
 
     public void deleteResume(String publicId) throws IOException {
-        cloudinary.uploader().destroy(
+        Map<?, ?> result = cloudinary.uploader().destroy(
                 publicId,
                 ObjectUtils.asMap(
                         "resource_type", "raw"
                 )
         );
+        if (!"ok".equals(result.get("result")) && !"not found".equals(result.get("result"))) {
+            throw new IOException("Resume storage deletion failed");
+        }
     }
 
 }

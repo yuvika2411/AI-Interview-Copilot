@@ -4,10 +4,11 @@ import com.aiinterview.copilot.dto.*;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.service.UserService;
 import jakarta.validation.Valid;
+
+import java.io.IOException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -36,14 +37,8 @@ public class UserController {
     }
 
     @GetMapping("/profile")
-    public ResponseEntity<ProfileResponse> getProfile() {
+    public ResponseEntity<ProfileResponse> getProfile(@AuthenticationPrincipal User user) {
 
-        Authentication authentication =
-                SecurityContextHolder
-                        .getContext()
-                        .getAuthentication();
-
-        User user = (User) authentication.getPrincipal();
         ProfileResponse response = userService.getProfile(user);
 
         return ResponseEntity.ok(response);
@@ -51,14 +46,8 @@ public class UserController {
 
     @PutMapping("/profile")
     public ResponseEntity<ProfileResponse> updateProfile(
-            @Valid @RequestBody UpdateProfileRequest request
-    ){
-        Authentication authentication=
-                SecurityContextHolder
-                        .getContext()
-                        .getAuthentication();
-
-        User user= (User) authentication.getPrincipal();
+            @AuthenticationPrincipal User user,
+            @Valid @RequestBody UpdateProfileRequest request){
 
         ProfileResponse response= userService.updateProfile(user,request);
         return ResponseEntity.ok(response);
@@ -66,21 +55,9 @@ public class UserController {
     }
 
     @DeleteMapping("/profile")
-    public ResponseEntity<String> deleteProfile() {
-        Authentication authentication =
-                SecurityContextHolder.getContext().getAuthentication();
-
-        User user = (User) authentication.getPrincipal();
+    public ResponseEntity<String> deleteProfile(@AuthenticationPrincipal User user) throws IOException {
 
         userService.deleteProfile(user);
         return ResponseEntity.ok("Account deleted successfully");
     }
 }
-
-
-
-
-
-
-
-

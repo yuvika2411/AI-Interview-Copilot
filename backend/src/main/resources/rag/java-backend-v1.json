@@ -1,0 +1,142 @@
+[
+  {
+    "id": "java-hashmap",
+    "topic": "JAVA",
+    "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashMap.html",
+    "version": "1",
+    "excerpt": "HashMap uses hash-based lookup with expected constant-time get and put if hashes distribute well. Key equality and hash codes must agree. Avoid mutating fields that participate in equality while a key is in the map. HashMap allows a null key and is unsynchronized."
+  },
+  {
+    "id": "java-collections",
+    "topic": "JAVA",
+    "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html",
+    "version": "1",
+    "excerpt": "Choose collections by access pattern and contract. A List preserves positions and allows duplicates, a Set models uniqueness, and a Map associates keys with values. ArrayList supports fast indexed reads; middle insertions may shift elements."
+  },
+  {
+    "id": "java-streams",
+    "topic": "JAVA",
+    "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html",
+    "version": "1",
+    "excerpt": "A stream pipeline has a source, intermediate operations such as filter and map, and a terminal operation such as collect. Intermediate operations are lazy; a stream is consumed by its terminal operation. Avoid shared mutable state and side effects in stream functions."
+  },
+  {
+    "id": "java-concurrency",
+    "topic": "JAVA",
+    "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html",
+    "version": "1",
+    "excerpt": "ConcurrentHashMap supports concurrent access and rejects null keys and values. Use operations such as computeIfAbsent or merge for atomic per-key modifications. Separate get and put calls do not make a compound update atomic."
+  },
+  {
+    "id": "spring-di",
+    "topic": "SPRING",
+    "source": "https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html",
+    "version": "1",
+    "excerpt": "Constructor injection makes required Spring bean collaborators explicit and permits final references. Setter injection can represent reconfigurable dependencies. In modern Spring a single constructor can be used without @Autowired. Constructor cycles reveal a dependency design problem."
+  },
+  {
+    "id": "spring-mvc",
+    "topic": "SPRING",
+    "source": "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responsebody.html",
+    "version": "1",
+    "excerpt": "A Spring MVC controller maps requests to handlers. @RestController combines @Controller and @ResponseBody, so handler return values typically go through an HTTP message converter instead of view resolution. ResponseEntity also controls status and headers."
+  },
+  {
+    "id": "spring-config",
+    "topic": "SPRING",
+    "source": "https://docs.spring.io/spring-boot/reference/features/external-config.html",
+    "version": "1",
+    "excerpt": "Spring Boot reads properties from sources including environment variables, config files, and command-line arguments. @ConfigurationProperties binds related settings to a typed object. Profiles can separate environment configuration; secrets belong in external configuration."
+  },
+  {
+    "id": "spring-transactions",
+    "topic": "SPRING",
+    "source": "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html",
+    "version": "1",
+    "excerpt": "In Spring's default proxy-based transaction mode, calls that pass through the proxy can start or join a transaction. A method calling another method on the same instance bypasses the proxy. By default unchecked exceptions trigger rollback; checked exceptions require a matching rollback rule."
+  },
+  {
+    "id": "rest-idempotency",
+    "topic": "API",
+    "source": "https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2",
+    "version": "1",
+    "excerpt": "An HTTP method is idempotent when repeating the same request has the same intended server effect. PUT and DELETE are idempotent by specification; responses can differ. A POST can be made operationally safe to retry with a scoped idempotency key and a durable saved outcome."
+  },
+  {
+    "id": "rest-status",
+    "topic": "API",
+    "source": "https://www.rfc-editor.org/rfc/rfc9110.html#section-15",
+    "version": "1",
+    "excerpt": "201 indicates creation and can identify the new resource with Location. 401 indicates missing or invalid authentication credentials; 403 indicates refusal. 409 expresses a conflict with the resource's current state. 503 indicates temporary service unavailability."
+  },
+  {
+    "id": "rest-validation",
+    "topic": "API",
+    "source": "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html",
+    "version": "1",
+    "excerpt": "Validate request DTOs before invoking business logic. Use Bean Validation for shape and bounds, domain checks for state-dependent rules, and database constraints for concurrency-sensitive invariants. Return actionable field errors without echoing secrets."
+  },
+  {
+    "id": "rest-pagination",
+    "topic": "API",
+    "source": "https://google.aip.dev/158",
+    "version": "1",
+    "excerpt": "Paginate collection endpoints with a bounded page size. Use a deterministic ordering with a unique tie-breaker. A cursor can represent a position in that ordering and reduce drift on changing data. A next-page token should be opaque to clients."
+  },
+  {
+    "id": "sql-indexes",
+    "topic": "PERSISTENCE",
+    "source": "https://www.postgresql.org/docs/current/indexes.html",
+    "version": "1",
+    "excerpt": "A PostgreSQL index can accelerate selective queries or provide useful ordering. Indexes use storage and slow writes. Use EXPLAIN to inspect the chosen plan, and EXPLAIN ANALYZE to compare estimates with actual execution when it is safe to run the query."
+  },
+  {
+    "id": "sql-isolation",
+    "topic": "PERSISTENCE",
+    "source": "https://www.postgresql.org/docs/current/transaction-iso.html",
+    "version": "1",
+    "excerpt": "A transaction groups operations into an atomic commit or rollback. PostgreSQL Read Committed uses a new snapshot per statement; Repeatable Read uses a transaction snapshot. Serializable transactions can fail with serialization errors and may require retrying the whole transaction."
+  },
+  {
+    "id": "jpa-n-plus-one",
+    "topic": "PERSISTENCE",
+    "source": "https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching",
+    "version": "1",
+    "excerpt": "The N+1 pattern happens when a query loads N parent entities and accessing an association issues one additional query per parent. A fetch join, entity graph or batch fetching can help, depending on the access pattern. Inspect emitted SQL and be cautious about paginating collection fetch joins."
+  },
+  {
+    "id": "jpa-flush",
+    "topic": "PERSISTENCE",
+    "source": "https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/JpaRepository.html",
+    "version": "1",
+    "excerpt": "Spring Data JPA save persists or merges an entity; saveAndFlush also flushes pending persistence-context changes to the database. Flush does not commit the transaction. Early flushing can expose constraint failures sooner, but unnecessary flushes can hurt batching."
+  },
+  {
+    "id": "test-junit",
+    "topic": "TESTING_AND_OPERATIONS",
+    "source": "https://junit.org/junit5/docs/current/user-guide/",
+    "version": "1",
+    "excerpt": "JUnit Jupiter supports test lifecycle hooks and parameterized tests. Use several inputs for one rule, and assert observable outputs or errors. Service unit tests can stub repositories and external providers to make success and failure deterministic."
+  },
+  {
+    "id": "test-mvc",
+    "topic": "TESTING_AND_OPERATIONS",
+    "source": "https://docs.spring.io/spring-framework/reference/testing/mockmvc.html",
+    "version": "1",
+    "excerpt": "MockMvc exercises Spring MVC request mapping, serialization, validation and configured filters with mock servlet request and response objects. It does not start an HTTP server. Assertions can cover status, headers and JSON payloads for a controller contract."
+  },
+  {
+    "id": "test-integration",
+    "topic": "TESTING_AND_OPERATIONS",
+    "source": "https://java.testcontainers.org/",
+    "version": "1",
+    "excerpt": "Testcontainers can start disposable databases or other dependencies for integration tests. Use it to check actual persistence mappings, database constraints and query behavior. A mock repository cannot prove that a real database index or atomic update behaves as expected."
+  },
+  {
+    "id": "test-observability",
+    "topic": "TESTING_AND_OPERATIONS",
+    "source": "https://docs.spring.io/spring-boot/reference/actuator/metrics.html",
+    "version": "1",
+    "excerpt": "Spring Boot Actuator exposes operational signals such as request metrics. Track latency and failure counts for dependencies, and use bounded metric labels. Logs should omit credentials and private request bodies; identifiers with high cardinality are typically unsuitable as metric labels."
+  }
+]

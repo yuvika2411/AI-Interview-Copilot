@@ -2,6 +2,9 @@ package com.aiinterview.copilot.config;
 
 import com.aiinterview.copilot.security.JwtAuthenticationFilter;
 import com.aiinterview.copilot.service.CustomUserDetailsService;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -37,15 +40,15 @@ public class SecurityConfig {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(HttpMethod.POST,
                                 "/api/users/register",
-                                "/api/users/login",
-                                "/api/users/resume/parse",
-                                "/api/users/gemini-test",
-                                "/api/users/resume/analyze"
+                                "/api/users/login"
                         ).permitAll().anyRequest().authenticated()
                 )
 
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(
+                        (request, response, exception) -> response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Authentication required")))
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class
