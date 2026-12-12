@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import InterviewResults from './InterviewResults.jsx'
 
 function focusHeading(node) {
   node?.focus()
 }
 
 export default function LiveInterview({ apiBase, token, initialState, onSignOut }) {
+  const [showResults, setShowResults] = useState(false)
   const [live, setLive] = useState(initialState)
   const [answer, setAnswer] = useState('')
   const [busy, setBusy] = useState(false)
@@ -106,13 +108,22 @@ export default function LiveInterview({ apiBase, token, initialState, onSignOut 
     }
   }
 
+  if (showResults) {
+    return <InterviewResults apiBase={apiBase} interviewId={interviewId} token={token} onSignOut={onSignOut} />
+  }
+
   return (
     <>
       <h1 key={status} id="screen-title" tabIndex={-1} ref={focusHeading} className="auth-title">
         {status === 'COMPLETED' ? 'Interview complete' : 'Live interview'}
       </h1>
       <p className="auth-intro">{live.answeredQuestions} of {live.totalQuestions} answers accepted</p>
-      {status === 'COMPLETED' && <p className="auth-actions">You’ve answered all the questions.</p>}
+      {status === 'COMPLETED' && (
+        <div className="auth-actions space-y-4">
+          <p>You’ve answered all the questions.</p>
+          <button type="button" className="action-button" onClick={() => setShowResults(true)}>View results</button>
+        </div>
+      )}
       {status === 'ABANDONED' && <p className="auth-actions">This interview has ended.</p>}
       {status === 'IN_PROGRESS' && pendingQuestionId && (
         <div className="auth-actions space-y-4">
