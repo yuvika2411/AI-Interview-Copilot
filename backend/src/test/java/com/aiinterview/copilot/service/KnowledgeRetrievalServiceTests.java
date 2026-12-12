@@ -83,6 +83,23 @@ class KnowledgeRetrievalServiceTests {
         verify(gemini, times(21)).embed(anyString(), eq(2), eq("RETRIEVAL_DOCUMENT"), anyString());
     }
 
+    @Test
+    void batchEmbeddingsUseProductionProfileAndPreserveInputOrder() {
+        var one = new KnowledgeRetrievalService.Chunk("one", "JAVA", "https://example.test", "1", "Maps");
+        var two = new KnowledgeRetrievalService.Chunk("two", "API", "https://example.test", "1", "Retries");
+        var documentVectors = List.of(List.of(1.0, 0.0), List.of(0.0, 1.0));
+        var queryVectors = List.of(List.of(0.8, 0.2), List.of(0.1, 0.9));
+        when(gemini.embedAll("gemini-embedding-001", 2, "RETRIEVAL_DOCUMENT", List.of("JAVA\nMaps", "API\nRetries")))
+                .thenReturn(documentVectors);
+        when(gemini.embedAll("gemini-embedding-001", 2, "RETRIEVAL_QUERY", List.of("JAVA\nHashMap", "API\nHTTP, REST")))
+                .thenReturn(queryVectors);
+
+        var retrieval = service(true);
+        assertThat(retrieval.embedDocuments(List.of(one, two))).containsExactlyElementsOf(documentVectors);
+        assertThat(retrieval.embedQueries(List.of("JAVA", "API"), List.of(List.of("HashMap"), List.of("HTTP", "REST"))))
+                .containsExactlyElementsOf(queryVectors);
+    }
+
     private KnowledgeRetrievalService service(boolean enabled) {
         return new KnowledgeRetrievalService(mongo, gemini, new ObjectMapper(), enabled,
                 "gemini-embedding-001", 2, "test-vector", 0.65);

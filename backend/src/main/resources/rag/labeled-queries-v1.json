@@ -1,0 +1,158 @@
+[
+  {
+    "id": "j1",
+    "topic": "JAVA",
+    "terms": [
+      "HashMap",
+      "immutability"
+    ],
+    "relevantIds": [
+      "java-hashmap"
+    ],
+    "compare": false
+  },
+  {
+    "id": "j2",
+    "topic": "JAVA",
+    "terms": [
+      "streams",
+      "collections"
+    ],
+    "relevantIds": [
+      "java-streams",
+      "java-collections"
+    ],
+    "compare": false
+  },
+  {
+    "id": "j3",
+    "topic": "JAVA",
+    "terms": [
+      "HashMap",
+      "concurrency",
+      "synchronization"
+    ],
+    "relevantIds": [
+      "java-concurrency",
+      "java-hashmap"
+    ],
+    "compare": true
+  },
+  {
+    "id": "s1",
+    "topic": "SPRING",
+    "terms": [
+      "dependency injection",
+      "beans"
+    ],
+    "relevantIds": [
+      "spring-di"
+    ],
+    "compare": true
+  },
+  {
+    "id": "s2",
+    "topic": "SPRING",
+    "terms": [
+      "Spring MVC",
+      "Spring Boot"
+    ],
+    "relevantIds": [
+      "spring-mvc"
+    ],
+    "compare": false
+  },
+  {
+    "id": "s3",
+    "topic": "SPRING",
+    "terms": [
+      "transaction propagation",
+      "Spring Boot"
+    ],
+    "relevantIds": [
+      "spring-transactions"
+    ],
+    "compare": false
+  },
+  {
+    "id": "a1",
+    "topic": "API",
+    "terms": [
+      "REST",
+      "idempotency",
+      "HTTP"
+    ],
+    "relevantIds": [
+      "rest-idempotency"
+    ],
+    "compare": true
+  },
+  {
+    "id": "a2",
+    "topic": "API",
+    "terms": [
+      "validation",
+      "status codes"
+    ],
+    "relevantIds": [
+      "rest-validation",
+      "rest-status"
+    ],
+    "compare": false
+  },
+  {
+    "id": "p1",
+    "topic": "PERSISTENCE",
+    "terms": [
+      "PostgreSQL",
+      "indexes",
+      "query plan"
+    ],
+    "relevantIds": [
+      "sql-indexes"
+    ],
+    "compare": true
+  },
+  {
+    "id": "p2",
+    "topic": "PERSISTENCE",
+    "terms": [
+      "JPA",
+      "Hibernate",
+      "N+1"
+    ],
+    "relevantIds": [
+      "jpa-n-plus-one"
+    ],
+    "compare": false
+  },
+  {
+    "id": "p3",
+    "topic": "PERSISTENCE",
+    "terms": [
+      "JPA",
+      "transactions",
+      "isolation"
+    ],
+    "relevantIds": [
+      "jpa-flush",
+      "sql-isolation"
+    ],
+    "compare": false
+  },
+  {
+    "id": "t1",
+    "topic": "TESTING_AND_OPERATIONS",
+    "terms": [
+      "JUnit",
+      "unit tests",
+      "Testcontainers",
+      "integration tests"
+    ],
+    "relevantIds": [
+      "test-junit",
+      "test-integration"
+    ],
+    "compare": true
+  }
+]

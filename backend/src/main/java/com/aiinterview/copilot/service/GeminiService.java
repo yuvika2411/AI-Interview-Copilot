@@ -292,19 +292,27 @@ public class GeminiService {
     }
 
     List<Double> embed(String embeddingModel, int dimensions, String taskType, String text) {
+        return embedAll(embeddingModel, dimensions, taskType, List.of(text)).getFirst();
+    }
+
+    List<List<Double>> embedAll(String embeddingModel, int dimensions, String taskType, List<String> texts) {
         try {
             var config = EmbedContentConfig.builder().taskType(taskType).outputDimensionality(dimensions)
                     .httpOptions(com.google.genai.types.HttpOptions.builder().timeout(5000).build()).build();
-            var embeddings = client.models.embedContent(embeddingModel, text, config).embeddings().orElseThrow();
-            if (embeddings.size() != 1) {
+            var response = texts.size() == 1 ? client.models.embedContent(embeddingModel, texts.getFirst(), config)
+                    : client.models.embedContent(embeddingModel, texts, config);
+            var embeddings = response.embeddings().orElseThrow();
+            if (embeddings.size() != texts.size()) {
                 throw new IllegalStateException("Unexpected embedding count");
             }
-            var values = embeddings.getFirst().values().orElseThrow();
-            if (values.size() != dimensions || values.stream().anyMatch(value -> !Float.isFinite(value))
-                    || values.stream().noneMatch(value -> value != 0f)) {
-                throw new IllegalStateException("Invalid embedding dimensions or values");
-            }
-            return values.stream().map(Float::doubleValue).toList();
+            return embeddings.stream().map(embedding -> {
+                var values = embedding.values().orElseThrow();
+                if (values.size() != dimensions || values.stream().anyMatch(value -> !Float.isFinite(value))
+                        || values.stream().noneMatch(value -> value != 0f)) {
+                    throw new IllegalStateException("Invalid embedding dimensions or values");
+                }
+                return values.stream().map(Float::doubleValue).toList();
+            }).toList();
         } catch (ApiException ex) {
             throw new IllegalStateException("Gemini embedding returned HTTP " + ex.code());
         } catch (RuntimeException ex) {

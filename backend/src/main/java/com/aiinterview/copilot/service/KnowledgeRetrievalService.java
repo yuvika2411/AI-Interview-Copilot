@@ -136,6 +136,17 @@ class KnowledgeRetrievalService {
         return gemini.embed(model, dimensions, "RETRIEVAL_QUERY", queryText(topic, terms));
     }
 
+    List<List<Double>> embedDocuments(List<Chunk> chunks) {
+        return gemini.embedAll(model, dimensions, "RETRIEVAL_DOCUMENT",
+                chunks.stream().map(this::documentText).toList());
+    }
+
+    List<List<Double>> embedQueries(List<String> topics, List<List<String>> terms) {
+        return gemini.embedAll(model, dimensions, "RETRIEVAL_QUERY",
+                java.util.stream.IntStream.range(0, topics.size())
+                        .mapToObj(i -> queryText(topics.get(i), terms.get(i))).toList());
+    }
+
     private String documentText(Chunk chunk) {
         return chunk.topic() + "\n" + chunk.excerpt();
     }
@@ -146,6 +157,10 @@ class KnowledgeRetrievalService {
 
     String embeddingProfile() {
         return model + ":" + dimensions + ":retrieval-v1";
+    }
+
+    double minimumScore() {
+        return minimumScore;
     }
 
     private String fingerprint(Chunk chunk) {
@@ -159,6 +174,9 @@ class KnowledgeRetrievalService {
     }
 
     record Chunk(String id, String topic, String source, String version, String excerpt) {
+        Reference reference() {
+            return new Reference(id, source, version, excerpt);
+        }
     }
 
     record Ingestion(int updated, int skipped) {

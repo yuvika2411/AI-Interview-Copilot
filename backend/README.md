@@ -128,3 +128,14 @@ After ingestion, create an Atlas Vector Search index named `java_interview_vecto
 ## Grounded Java interview questions
 
 Set `RAG_ENABLED=true` after the Atlas index is queryable. Java still chooses the topic and follow-up behavior. Gemini receives up to three public excerpts in Atlas relevance order. The question stores their IDs and its retrieval status. The `DISABLED`, `UNAVAILABLE`, and `NO_MATCH` statuses use the Phase 2 prompt with no excerpts. When next-question generation fails after answer evaluation, retry reuses the stored retrieval decision and evaluation. Candidate text stays out of the public collection.
+
+## Run the RAG evaluation
+
+With the normal backend environment loaded and the JAR packaged, run one mode at a time:
+
+```powershell
+java -jar target/ai-interview-copilot-0.0.1-SNAPSHOT.jar --rag.command=evaluate-local --server.port=0 --server.address=127.0.0.1
+java -jar target/ai-interview-copilot-0.0.1-SNAPSHOT.jar --rag.command=evaluate-atlas --server.port=0 --server.address=127.0.0.1
+```
+
+Local mode embeds the bundled corpus and queries with Gemini, then ranks them with exact in-memory cosine similarity. Atlas mode queries an ingested corpus through the configured Atlas index. The result header identifies the mode and reports macro Recall@3 for the labeled queries. Fixtures marked for comparison use the same synthetic interview inputs in both prompts. The output reports complete pairs, failed generation calls with their HTTP status, and pairs excluded because retrieval returned no suitable references.
