@@ -24,7 +24,9 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.DoubleSummaryStatistics;
@@ -419,9 +421,15 @@ public class InterviewService {
         InterviewAnswer pending = active ? pendingAnswer(interview) : null;
         return new LiveInterviewResponse(interview.getId(), interview.getStatus(), interview.getAnsweredQuestions(),
                 interview.getTotalQuestions(), active && pending == null ? currentQuestion(interview) : null,
-                active && pending == null ? deadline(interview) : null,
+                active && pending == null ? deadlineInstant(deadline(interview)) : null,
                 pending == null ? null : pending.getQuestionId(), pending == null ? null : pending.getStatus(),
-                pending == null ? null : interview.getProcessingUntil(), interview.getAbandonReason(), interview.getRole());
+                pending == null ? null : deadlineInstant(interview.getProcessingUntil()),
+                interview.getAbandonReason(), interview.getRole());
+    }
+
+    private Instant deadlineInstant(LocalDateTime deadline) {
+        // Session arithmetic and MongoDB's LocalDateTime conversion use the server's default zone.
+        return deadline == null ? null : deadline.atZone(ZoneId.systemDefault()).toInstant();
     }
 
     private ResponseStatusException conflict(String reason) {

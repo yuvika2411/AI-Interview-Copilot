@@ -1,5 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import InterviewResults from './InterviewResults.jsx'
+
+function remainingSeconds(timestamp, now) {
+  if (!timestamp || !/(Z|[+-]\d{2}:\d{2})$/.test(timestamp)) return null
+  const deadline = Date.parse(timestamp)
+  return Number.isFinite(deadline) ? Math.max(0, Math.ceil((deadline - now) / 1000)) : null
+}
+
+function formatCountdown(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
 
 function focusHeading(node) {
   node?.focus()
@@ -14,17 +24,35 @@ export default function LiveInterview({ apiBase, token, initialState, onSignOut 
   const [error, setError] = useState('')
   const [now, setNow] = useState(Date.now)
 
-  const { interviewId, nextQuestion, pendingQuestionId, retryAvailableAt, status } = live
-  const retryTime = retryAvailableAt ? Date.parse(retryAvailableAt) : 0
-  const coolingDown = Boolean(pendingQuestionId && retryTime > now)
+  const checkedDeadline = useRef(null)
+
+  const { interviewId, nextQuestion, pendingQuestionId, questionDeadline, retryAvailableAt, status } = live
+  const activeQuestion = status === 'IN_PROGRESS' && nextQuestion && !pendingQuestionId
+  const questionSeconds = activeQuestion ? remainingSeconds(questionDeadline, now) : null
+  const retrySeconds = pendingQuestionId ? remainingSeconds(retryAvailableAt, now) : null
+  const coolingDown = retrySeconds > 0
   const base = `${apiBase}/api/users/interview`
   const sessionPath = `/${encodeURIComponent(interviewId)}`
 
+  const questionTicking = questionSeconds > 0
   useEffect(() => {
-    if (!coolingDown) return
-    const id = setTimeout(() => setNow(Date.now()), Math.max(0, retryTime - Date.now()))
-    return () => clearTimeout(id)
-  }, [coolingDown, retryTime])
+    if (!questionTicking && !coolingDown) return
+    const tick = () => setNow(Date.now())
+    const id = setInterval(tick, 250)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [questionTicking, coolingDown])
+
+  const expiryKey = questionSeconds === 0 ? `${nextQuestion.questionId}:${questionDeadline}` : null
+  const refreshExpiredQuestion = useEffectEvent(() => checkProgress())
+  useEffect(() => {
+    if (!expiryKey || busy || needsRefresh || checkedDeadline.current === expiryKey) return
+    checkedDeadline.current = expiryKey
+    refreshExpiredQuestion()
+  }, [expiryKey, busy, needsRefresh])
 
   function updateLive(state) {
     if (state.interviewId !== interviewId || !state.status) {
@@ -47,7 +75,7 @@ export default function LiveInterview({ apiBase, token, initialState, onSignOut 
     })
   }
 
-  async function refreshLive() {
+  async function refreshLive(afterAnswer = false) {
     setNeedsRefresh(true)
     try {
       const response = await request(`${sessionPath}/live`)
@@ -59,7 +87,7 @@ export default function LiveInterview({ apiBase, token, initialState, onSignOut 
       }
       const state = await response.json()
       updateLive(state)
-      if (state.status === 'IN_PROGRESS' && !state.pendingQuestionId &&
+      if (afterAnswer && state.status === 'IN_PROGRESS' && !state.pendingQuestionId &&
           state.nextQuestion?.questionId === nextQuestion?.questionId) {
         setError('The server still shows this question as unanswered. Your draft is here.')
       } else {
@@ -89,10 +117,10 @@ export default function LiveInterview({ apiBase, token, initialState, onSignOut 
       } else if (response.status === 400) {
         setError('The server could not process this request. Check your answer and try again.')
       } else {
-        await refreshLive()
+        await refreshLive(true)
       }
     } catch {
-      await refreshLive()
+      await refreshLive(true)
     } finally {
       setBusy(false)
     }
@@ -124,20 +152,23 @@ export default function LiveInterview({ apiBase, token, initialState, onSignOut 
           <button type="button" className="action-button" onClick={() => setShowResults(true)}>View results</button>
         </div>
       )}
-      {status === 'ABANDONED' && <p className="auth-actions">This interview has ended.</p>}
+      {status === 'ABANDONED' && <p className="auth-actions">{live.abandonReason === 'QUESTION_EXPIRED' ? 'Question time expired. This interview has ended.' : 'This interview has ended.'}</p>}
       {status === 'IN_PROGRESS' && pendingQuestionId && (
         <div className="auth-actions space-y-4">
           <p>Your answer was saved. Processing needs to finish before you can continue.</p>
           <button type="button" className="action-button" disabled={busy || needsRefresh || coolingDown}
             onClick={() => processAnswer(true)}>Retry processing</button>
-          {coolingDown && <p className="text-sm text-ink-muted">Retry is temporarily unavailable.</p>}
+          {coolingDown && <p role="timer" className="text-sm text-ink-muted tabular-nums">Retry available in {formatCountdown(retrySeconds)}</p>}
         </div>
       )}
-      {status === 'IN_PROGRESS' && nextQuestion && !pendingQuestionId && (
+      {activeQuestion && (
         <form className="auth-actions auth-fields" onSubmit={(event) => {
           event.preventDefault()
           if (!busy && !needsRefresh && answer.trim()) processAnswer(false)
         }}>
+          {questionSeconds !== null && (
+            <p role="timer" className="text-sm font-semibold tabular-nums">Time remaining {formatCountdown(questionSeconds)}</p>
+          )}
           <p className="field-control whitespace-pre-wrap break-words">{nextQuestion.question}</p>
           <div>
             <label htmlFor="interview-answer" className="auth-label">Your answer</label>

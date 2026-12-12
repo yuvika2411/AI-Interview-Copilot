@@ -1,9 +1,10 @@
 package com.aiinterview.copilot.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Data
 @AllArgsConstructor
@@ -14,10 +15,12 @@ public class LiveInterviewResponse {
     private int answeredQuestions;
     private int totalQuestions;
     private InterviewQuestionResponse nextQuestion;
-    private LocalDateTime questionDeadline;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private Instant questionDeadline;
     private String pendingQuestionId;
     private String processingStatus;
-    private LocalDateTime retryAvailableAt;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private Instant retryAvailableAt;
     private String abandonReason;
     private String role;
 }

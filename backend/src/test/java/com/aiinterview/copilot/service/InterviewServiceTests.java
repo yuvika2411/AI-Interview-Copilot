@@ -32,6 +32,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
@@ -95,6 +96,23 @@ class InterviewServiceTests {
             assertThat(stored.get().getAnswers().getLast().getStatus()).isEqualTo("PENDING");
             return evaluation;
         });
+    }
+
+    @Test
+    void serializesQuestionDeadlineAndRetryCooldownAsUtcInstants() throws Exception {
+        var started = service.startInterview(owner, 2, null, null);
+        var deadline = stored.get().getQuestionStartedAt().plusMinutes(2)
+                .atZone(ZoneId.systemDefault()).toInstant();
+        assertThat(mapper.valueToTree(started).get("questionDeadline").asText()).isEqualTo(deadline.toString());
+
+        doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .when(gemini).evaluateInterviewAnswer(anyString(), anyString());
+        assertStatus(HttpStatus.SERVICE_UNAVAILABLE,
+                () -> service.submitAnswer(owner, request(started.getNextQuestion().getQuestionId())));
+        var pending = service.getLiveInterviewResponse(owner, "session");
+        var retryAt = stored.get().getProcessingUntil().atZone(ZoneId.systemDefault()).toInstant();
+        assertThat(mapper.valueToTree(pending).get("retryAvailableAt").asText()).isEqualTo(retryAt.toString());
+        assertThat(pending.getQuestionDeadline()).isNull();
     }
 
     @Test
