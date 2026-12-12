@@ -21,11 +21,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.DoubleSummaryStatistics;
+import java.util.HashMap;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.UUID;
 
 @Service
@@ -205,7 +210,47 @@ public class InterviewService {
         return new InterviewResultsResponse(interview.getId(), interview.getStatus(), interview.getStartedAt(),
                 interview.getCompletedAt(), interview.getAbandonedAt(), interview.getAbandonReason(),
                 interview.getTotalQuestions(), interview.getAnsweredQuestions(), interview.getOverallScore(),
-                interview.getQuestions(), interview.getAnswers(), interview.getRole(), interview.getJobDescription());
+                interview.getQuestions(), interview.getAnswers(), interview.getRole(), interview.getJobDescription(),
+                summarizePerformance(interview));
+    }
+
+    private InterviewPerformanceSummary summarizePerformance(Interview interview) {
+        var rubricScores = interview.getAnswers().stream()
+                .filter(answer -> answer.getScore() != null)
+                .map(InterviewAnswer::getRubricScores)
+                .filter(rubric -> rubric != null && rubric.correctness() != null && rubric.relevance() != null
+                        && rubric.clarity() != null && rubric.completeness() != null)
+                .toList();
+        int count = rubricScores.size();
+        var averages = count == 0 ? null : new InterviewPerformanceSummary.RubricAverages(
+                roundedMean(rubricScores.stream().mapToInt(InterviewRubricScores::correctness).sum(), count),
+                roundedMean(rubricScores.stream().mapToInt(InterviewRubricScores::relevance).sum(), count),
+                roundedMean(rubricScores.stream().mapToInt(InterviewRubricScores::clarity).sum(), count),
+                roundedMean(rubricScores.stream().mapToInt(InterviewRubricScores::completeness).sum(), count));
+
+        var questionTopics = new HashMap<String, String>();
+        for (var question : interview.getQuestions()) {
+            if (JavaBackendInterview.isTopic(question.getTopic())) {
+                questionTopics.put(question.getQuestionId(), question.getTopic());
+            }
+        }
+        var topicScores = new TreeMap<String, DoubleSummaryStatistics>();
+        for (var answer : interview.getAnswers()) {
+            String topic = questionTopics.get(answer.getQuestionId());
+            if (topic != null && answer.getScore() != null) {
+                topicScores.computeIfAbsent(topic, key -> new DoubleSummaryStatistics()).accept(answer.getScore());
+            }
+        }
+        var topics = topicScores.entrySet().stream().map(entry -> {
+            var stats = entry.getValue();
+            return new InterviewPerformanceSummary.TopicAverage(entry.getKey(), stats.getCount(),
+                    roundedMean(stats.getSum(), stats.getCount()));
+        }).toList();
+        return new InterviewPerformanceSummary(count, averages, topics);
+    }
+
+    private BigDecimal roundedMean(double sum, long count) {
+        return BigDecimal.valueOf(sum).divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP);
     }
 
     private LiveInterviewResponse process(Interview interview, InterviewAnswer answer) {

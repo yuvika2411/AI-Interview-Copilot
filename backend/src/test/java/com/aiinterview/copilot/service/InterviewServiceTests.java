@@ -3,6 +3,7 @@ package com.aiinterview.copilot.service;
 import com.aiinterview.copilot.dto.InterviewAnswerEvaluationResponse;
 import com.aiinterview.copilot.dto.InterviewAnswerRequest;
 import com.aiinterview.copilot.dto.InterviewRubricScores;
+import com.aiinterview.copilot.dto.InterviewPerformanceSummary;
 import com.aiinterview.copilot.entity.InterviewAnswer;
 import com.aiinterview.copilot.dto.InterviewQuestionResponse;
 import com.aiinterview.copilot.entity.Interview;
@@ -31,6 +32,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -252,6 +254,8 @@ class InterviewServiceTests {
 
         var result = service.results(owner, "session");
         assertThat(result.overallScore()).isEqualTo(7.5);
+        assertThat(result.performanceSummary().rubricAnswerCount()).isZero();
+        assertThat(result.performanceSummary().rubricAverages()).isNull();
         assertThat(result.answers()).extracting(InterviewAnswer::getScore).containsExactly(7.0, 8.0);
         var json = mapper.valueToTree(result);
         assertThat(json.path("answers").get(0).has("rubricScores")).isFalse();
@@ -453,6 +457,88 @@ class InterviewServiceTests {
         var answer = request(state.getNextQuestion().getQuestionId());
         answer.setAnswer(text);
         return answer;
+    }
+
+    @Test
+    void resultsSummarizeRubricAndLegacyAnswersAndRoundOnlyTheSummary() {
+        storeResults(List.of(question("q1", "JAVA"), question("q2", "JAVA"),
+                        question("q3", "API"), question("q4", "API")),
+                List.of(scored("q1", 7.25, new InterviewRubricScores(8, 7, 7, 7)),
+                        scored("q2", 9.0, null),
+                        scored("q3", 8.5, new InterviewRubricScores(9, 9, 8, 8)),
+                        scored("q4", 7.75, new InterviewRubricScores(8, 9, 7, 7))));
+        stored.get().setOverallScore(8.125);
+
+        var results = service.results(owner, "session");
+        var summary = results.performanceSummary();
+        assertThat(results.overallScore()).isEqualTo(8.125);
+        assertThat(results.answers()).extracting(InterviewAnswer::getScore).containsExactly(7.25, 9.0, 8.5, 7.75);
+        assertThat(summary.rubricAnswerCount()).isEqualTo(3);
+        assertThat(summary.rubricAverages()).isEqualTo(new InterviewPerformanceSummary.RubricAverages(
+                decimal("8.33"), decimal("8.33"), decimal("7.33"), decimal("7.33")));
+        assertThat(summary.topics()).containsExactly(
+                new InterviewPerformanceSummary.TopicAverage("API", 2, decimal("8.13")),
+                new InterviewPerformanceSummary.TopicAverage("JAVA", 2, decimal("8.13")));
+        verifyNoInteractions(gemini);
+    }
+
+    @Test
+    void missingAndUnknownTopicsDoNotCreateTopicAverages() {
+        storeResults(List.of(question("q1", null), question("q2", "UNRECOGNIZED")),
+                List.of(scored("q1", 7.75, new InterviewRubricScores(9, 8, 7, 7)),
+                        scored("q2", 6.0, null), scored("unknown-id", 5.0, null)));
+
+        var summary = service.results(owner, "session").performanceSummary();
+        assertThat(summary.rubricAnswerCount()).isEqualTo(1);
+        assertThat(summary.rubricAverages().correctness()).isEqualTo(decimal("9.00"));
+        assertThat(summary.topics()).isEmpty();
+        verifyNoInteractions(gemini);
+    }
+
+    @Test
+    void resultsWithNoEvaluatedAnswersReturnNoAverages() {
+        var pending = scored("q1", null, null);
+        pending.setStatus("PENDING");
+        storeResults(List.of(question("q1", "JAVA")), List.of(pending));
+        stored.get().setStatus("IN_PROGRESS");
+
+        var results = service.results(owner, "session");
+        var summary = results.performanceSummary();
+        assertThat(summary.rubricAnswerCount()).isZero();
+        assertThat(summary.rubricAverages()).isNull();
+        assertThat(summary.topics()).isEmpty();
+        var json = mapper.valueToTree(results);
+        assertThat(json.path("performanceSummary").path("rubricAverages").isNull()).isTrue();
+        verifyNoInteractions(gemini);
+    }
+
+    private void storeResults(List<InterviewQuestionResponse> questions, List<InterviewAnswer> answers) {
+        var interview = new Interview();
+        interview.setId("session");
+        interview.setUserId(owner.getId());
+        interview.setStatus("COMPLETED");
+        interview.setQuestions(questions);
+        interview.setAnswers(answers);
+        stored.set(interview);
+    }
+
+    private InterviewQuestionResponse question(String id, String topic) {
+        var question = new InterviewQuestionResponse("Question " + id, "Technical", "Easy");
+        question.setQuestionId(id);
+        question.setTopic(topic);
+        return question;
+    }
+
+    private InterviewAnswer scored(String id, Double score, InterviewRubricScores rubric) {
+        var answer = new InterviewAnswer();
+        answer.setQuestionId(id);
+        answer.setScore(score);
+        answer.setRubricScores(rubric);
+        return answer;
+    }
+
+    private BigDecimal decimal(String value) {
+        return new BigDecimal(value);
     }
 
     private int submissionStatus(String id) {
