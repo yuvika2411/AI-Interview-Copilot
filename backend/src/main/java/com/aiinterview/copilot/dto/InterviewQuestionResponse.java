@@ -15,6 +15,10 @@ public class InterviewQuestionResponse {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String questionId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String topic;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean followUp;
 
     public InterviewQuestionResponse(String question, String category, String difficulty) {
         this.question = question;

@@ -7,6 +7,8 @@ import com.aiinterview.copilot.dto.LiveInterviewResponse;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.service.InterviewService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,8 +25,10 @@ public class InterviewController {
     }
 
     @PostMapping("/start")
-    public LiveInterviewResponse startInterview(@AuthenticationPrincipal User user, @RequestParam int totalQuestions) {
-        return interviewService.startInterview(user, totalQuestions);
+    public LiveInterviewResponse startInterview(@AuthenticationPrincipal User user, @RequestParam int totalQuestions,
+                                                @Valid @RequestBody(required = false) StartContext context) {
+        return interviewService.startInterview(user, totalQuestions,
+                context == null ? null : context.role(), context == null ? null : context.jobDescription());
     }
 
     @GetMapping("/{interviewId}/live")
@@ -59,6 +63,10 @@ public class InterviewController {
     @GetMapping("/{interviewId}/results")
     public InterviewResultsResponse results(@AuthenticationPrincipal User user, @PathVariable String interviewId) {
         return interviewService.results(user, interviewId);
+    }
+
+    public record StartContext(@Pattern(regexp = "JAVA_BACKEND_DEVELOPER") String role,
+                               @Size(max = 4000) String jobDescription) {
     }
 
     public record HistoryResponse(List<InterviewHistoryEntry> interviews, int page, int size, boolean hasNext) {

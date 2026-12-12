@@ -5,6 +5,8 @@ import com.aiinterview.copilot.entity.Interview;
 import com.aiinterview.copilot.entity.InterviewAnswer;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.repository.InterviewRepository;
+import com.aiinterview.copilot.repository.ResumeAnalysisRepository;
+import com.aiinterview.copilot.entity.ResumeAnalysis;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Sort;
@@ -39,29 +41,69 @@ public class InterviewService {
     private final InterviewRepository interviewRepository;
     private final GeminiService geminiService;
     private final MongoTemplate mongoTemplate;
+    private final ResumeAnalysisRepository resumeAnalysisRepository;
 
     public InterviewService(InterviewRepository interviewRepository, GeminiService geminiService,
-                            MongoTemplate mongoTemplate) {
+                            MongoTemplate mongoTemplate, ResumeAnalysisRepository resumeAnalysisRepository) {
         this.interviewRepository = interviewRepository;
         this.geminiService = geminiService;
         this.mongoTemplate = mongoTemplate;
+        this.resumeAnalysisRepository = resumeAnalysisRepository;
     }
 
-    public LiveInterviewResponse startInterview(User user, int totalQuestions) {
+    public LiveInterviewResponse startInterview(User user, int totalQuestions, String role, String jobDescription) {
         if (totalQuestions < 1 || totalQuestions > 20) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Total questions must be between 1 and 20");
         }
 
         Interview interview = new Interview();
         interview.setUserId(user.getId());
-        interview.setStartedAt(now());
+        configureRole(interview, role, jobDescription);
         interview.setTotalQuestions(totalQuestions);
         interview.setStatus(IN_PROGRESS);
         interview.setRevision(0L);
-        interview.setQuestions(new ArrayList<>(List.of(newQuestion(geminiService.generateFirstInterviewQuestion()))));
+        interview.setQuestions(new ArrayList<>());
         interview.setAnswers(new ArrayList<>());
+        interview.getQuestions().add(role == null ? newQuestion(geminiService.generateFirstInterviewQuestion())
+                : firstRoleQuestion(interview));
+        interview.setStartedAt(now());
         interview.setQuestionStartedAt(interview.getStartedAt());
         return live(interviewRepository.insert(interview));
+    }
+
+    private void configureRole(Interview interview, String role, String description) {
+        if (description != null && (description.length() > 4000 || description.chars()
+                .anyMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\r' && ch != '\t'))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid job description");
+        }
+        String jobDescription = description == null || description.isBlank() ? null : description.strip();
+        if (role == null && jobDescription == null) {
+            return;
+        }
+        if (!JavaBackendInterview.ROLE.equals(role)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select JAVA_BACKEND_DEVELOPER");
+        }
+        var skills = resumeAnalysisRepository.findByUserId(interview.getUserId())
+                .map(ResumeAnalysis::getSkills).orElse(List.of());
+        interview.setRole(role);
+        interview.setJobDescription(jobDescription);
+        interview.setRoleResumeSkills(JavaBackendInterview.relevantSkills(skills));
+    }
+
+    private InterviewQuestionResponse firstRoleQuestion(Interview interview) {
+        try {
+            return roleQuestion(interview);
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not generate the first question");
+        }
+    }
+
+    private InterviewQuestionResponse roleQuestion(Interview interview) throws IOException {
+        var context = JavaBackendInterview.context(interview);
+        var question = geminiService.generateRoleQuestion(context);
+        question.setTopic(context.topic());
+        question.setFollowUp(context.followUp());
+        return newQuestion(question);
     }
 
     public LiveInterviewResponse submitAnswer(User user, InterviewAnswerRequest request) {
@@ -133,7 +175,7 @@ public class InterviewService {
             Interview interview = expireIfNeeded(stored);
             return new InterviewHistoryEntry(interview.getId(), interview.getStatus(), interview.getStartedAt(),
                         interview.getCompletedAt(), interview.getAbandonedAt(), interview.getTotalQuestions(),
-                        interview.getAnsweredQuestions(), interview.getOverallScore());
+                        interview.getAnsweredQuestions(), interview.getOverallScore(), interview.getRole());
         });
     }
 
@@ -142,7 +184,7 @@ public class InterviewService {
         return new InterviewResultsResponse(interview.getId(), interview.getStatus(), interview.getStartedAt(),
                 interview.getCompletedAt(), interview.getAbandonedAt(), interview.getAbandonReason(),
                 interview.getTotalQuestions(), interview.getAnsweredQuestions(), interview.getOverallScore(),
-                interview.getQuestions(), interview.getAnswers());
+                interview.getQuestions(), interview.getAnswers(), interview.getRole(), interview.getJobDescription());
     }
 
     private LiveInterviewResponse process(Interview interview, InterviewAnswer answer) {
@@ -160,9 +202,10 @@ public class InterviewService {
                 interview.setCompletedAt(now());
                 interview.setQuestionStartedAt(null);
             } else {
-                InterviewQuestionResponse next = geminiService.generateNextInterviewQuestion(
-                        answer.getQuestion(), answer.getAnswer());
-                interview.getQuestions().add(newQuestion(next));
+                var next = interview.getRole() == null
+                        ? newQuestion(geminiService.generateNextInterviewQuestion(answer.getQuestion(), answer.getAnswer()))
+                        : roleQuestion(interview);
+                interview.getQuestions().add(next);
                 interview.setCurrentQuestionIndex(interview.getCurrentQuestionIndex() + 1);
                 interview.setQuestionStartedAt(now());
             }
@@ -306,7 +349,7 @@ public class InterviewService {
                 interview.getTotalQuestions(), active && pending == null ? currentQuestion(interview) : null,
                 active && pending == null ? deadline(interview) : null,
                 pending == null ? null : pending.getQuestionId(), pending == null ? null : pending.getStatus(),
-                pending == null ? null : interview.getProcessingUntil(), interview.getAbandonReason());
+                pending == null ? null : interview.getProcessingUntil(), interview.getAbandonReason(), interview.getRole());
     }
 
     private ResponseStatusException conflict(String reason) {

@@ -136,6 +136,30 @@ class BackendSecurityTests {
     }
 
 
+    @Test
+    void interviewStartAcceptsLegacyRequestAndValidatesRoleContext() throws Exception {
+        String header = authorization();
+        mvc.perform(post("/api/users/interview/start").param("totalQuestions", "2").header("Authorization", header))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/users/interview/start").param("totalQuestions", "2").header("Authorization", header)
+                        .contentType("application/json").content("""
+                                {"role":"JAVA_BACKEND_DEVELOPER","jobDescription":"Spring Boot and PostgreSQL"}
+                                """))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/users/interview/start").param("totalQuestions", "2").header("Authorization", header)
+                        .contentType("application/json").content("""
+                                {"role":"UNKNOWN"}
+                                """))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(interviews).startInterview(
+                org.mockito.ArgumentMatchers.any(User.class), org.mockito.ArgumentMatchers.eq(2),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
+        org.mockito.Mockito.verify(interviews).startInterview(
+                org.mockito.ArgumentMatchers.any(User.class), org.mockito.ArgumentMatchers.eq(2),
+                org.mockito.ArgumentMatchers.eq("JAVA_BACKEND_DEVELOPER"),
+                org.mockito.ArgumentMatchers.eq("Spring Boot and PostgreSQL"));
+    }
+
     private String authorization() {
         User user = new User();
         user.setId("user-id");

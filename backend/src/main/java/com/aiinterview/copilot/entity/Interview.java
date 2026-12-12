@@ -18,6 +18,9 @@ public class Interview {
     private String id;
 
     private String userId;
+    private String role;
+    private String jobDescription;
+    private List<String> roleResumeSkills;
     private Long revision;
     private LocalDateTime processingUntil;
     private LocalDateTime abandonedAt;

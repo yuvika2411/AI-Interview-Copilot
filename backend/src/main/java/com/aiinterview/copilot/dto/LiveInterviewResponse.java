@@ -19,4 +19,5 @@ public class LiveInterviewResponse {
     private String processingStatus;
     private LocalDateTime retryAvailableAt;
     private String abandonReason;
+    private String role;
 }
