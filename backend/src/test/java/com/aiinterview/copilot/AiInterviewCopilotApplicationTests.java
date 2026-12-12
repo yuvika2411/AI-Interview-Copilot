@@ -21,6 +21,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 })
 class AiInterviewCopilotApplicationTests {
 
+    @MockitoBean org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
     @MockitoBean UserRepository users;
     @MockitoBean ResumeAnalysisRepository analyses;
     @MockitoBean InterviewRepository interviews;

@@ -51,7 +51,7 @@ Set `baseUrl` to `http://localhost:8089`. Use a disposable account, a synthetic 
 | POST `{{baseUrl}}/api/users/resume` | 200 with the Cloudinary URL when upload succeeds. PDF limits are 10 MB and 20 pages. The multipart request limit is 11 MB and parse/analysis extraction is capped at 40,000 characters. Scanned resumes need a text layer for analysis. |
 | GET `{{baseUrl}}/api/users/gemini-test` with a valid token | 404. Use resume analysis to verify the configured provider instead. |
 | POST `{{baseUrl}}/api/users/interview/start?totalQuestions=2` | 200 with an interview ID and initial question. |
-| POST `{{baseUrl}}/api/users/interview/evaluate` with `{"interviewId":"<id>","answer":"<answer>"}` | 200 with live state when answered before the deadline. Blank answers return 400. After the second answer, the session should be completed. |
+| POST `{{baseUrl}}/api/users/interview/evaluate` with `{"interviewId":"<id>","questionId":"<question-id>","answer":"<answer>"}` | 200 with live state when answered before the deadline. Blank answers return 400. After the second answer, the session should be completed. |
 | GET `{{baseUrl}}/api/users/interview/<id>/live` | 200 for the owner. Another signed-in account receives 403. |
 | DELETE `{{baseUrl}}/api/users/resume` | 200. Deletes the stored file when present and clears saved analysis. Subsequent GET `/api/users/resume/analysis` returns 404. |
 | DELETE `{{baseUrl}}/api/users/profile` | 200 after resume and session cleanup. The previous token then returns 401 on protected routes. Run this only against the disposable account. |
@@ -59,3 +59,33 @@ Set `baseUrl` to `http://localhost:8089`. Use a disposable account, a synthetic 
 Gemini failures return 502 for invalid output or upstream failure, 503 for quota or service unavailability, and 504 for timeout. The app validates returned data before saving it. The pinned Java SDK stays on 1.20.0. Its local API supports the GenerateContent request, JSON schema config, and HTTP timeout used here. Live compatibility depends on the configured key and model. [Gemini model capabilities](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) · [Java SDK 1.20.0 schema configuration](https://raw.githubusercontent.com/googleapis/java-genai/v1.20.0/src/main/java/com/google/genai/types/GenerateContentConfig.java) · [Structured outputs](https://aistudio.google.com/docs/structured-output)
 
 Account deletion runs in order across Cloudinary and MongoDB. If a step fails, the account remains available to retry. Earlier cleanup steps may already have succeeded. Existing Cloudinary URL delivery behavior and the current interview question timing are preserved.
+
+## Phase 1 interview sessions
+
+The interview endpoints require a Bearer token. Paths below are relative to `/api/users/interview`.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /start?totalQuestions=2` | Create a session and receive `interviewId`, the first `nextQuestion.questionId`, and its deadline. Total questions must be 1–20. |
+| `GET /{interviewId}/live` | Resume by reading the current question and its original deadline. For a saved answer awaiting processing, returns `pendingQuestionId`, `processingStatus`, and `retryAvailableAt`. |
+| `POST /evaluate` | Submit an answer bound to both the session and the question ID. Uses the existing route and returns the updated live state. A stale, duplicate, or expired submission returns 409. A missing question ID returns 400. |
+| `POST /{interviewId}/questions/{questionId}/retry` | Retry processing for a previously accepted answer. The call takes no body. Wait until `retryAvailableAt`. A stale retry, concurrent claim, or early retry returns 409. |
+| `POST /{interviewId}/abandon` | End an active session. Calling it again for an abandoned session returns its terminal state. A completed session returns 409. |
+| `GET /history?page=0&size=20` | List the signed-in user's summaries, newest first. Includes `hasNext` and supports page sizes from 1–50. |
+| `GET /{interviewId}/results` | Read stored questions, submitted answers, evaluation fields, timestamps, and current completion status. Pending scores are null. |
+
+To try the flow in Swagger, sign in and authorize with a bearer token, start an interview, and copy `interviewId` and `nextQuestion.questionId`. Call `GET /{interviewId}/live` to check that the deadline and question ID survive a reload. Submit this JSON with the values returned by your instance.
+
+```json
+{
+  "interviewId": "<interviewId>",
+  "questionId": "<nextQuestion.questionId>",
+  "answer": "I use unit tests to verify service behavior with mocked dependencies."
+}
+```
+
+Submit the same payload again to check for 409. Copy the new question ID before answering the next question. After completion, open the results and history endpoints. For a separate test, start another interview and abandon it, or wait for the two-minute question deadline and read its live state. Access to another user's session returns 403.
+
+Gemini errors keep their existing HTTP status. After a 502, 503, or 504, read live state before taking another action. If it exposes a pending question, use the retry endpoint after the displayed time. A retry after evaluation resumes follow-up generation with the stored score. An unanswered question expires on the next session access and is recorded as `ABANDONED` with reason `QUESTION_EXPIRED`. Accepted answers remain retryable after the original question deadline.
+
+Interview documents keep the embedded questions and answers. Conditional updates match the session ID, owner ID, and revision, then advance the revision. Accepted answers and evaluations are saved in separate steps. A 90-second processing lease protects each Gemini step, and a failed request leaves a five-second cooldown. The lease lets a user retry after a crashed worker. If the provider completed a request immediately before a crash but the response was never saved, the provider call can be repeated after the lease expires. The document still stores only one answer and one evaluation for the question. Older records get deterministic question IDs on read, and their first conditional write initializes the revision. Legacy answer timestamps may be absent.

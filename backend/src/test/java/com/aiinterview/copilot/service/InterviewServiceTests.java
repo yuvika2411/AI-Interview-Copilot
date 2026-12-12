@@ -1,0 +1,277 @@
+package com.aiinterview.copilot.service;
+
+import com.aiinterview.copilot.dto.InterviewAnswerEvaluationResponse;
+import com.aiinterview.copilot.dto.InterviewAnswerRequest;
+import com.aiinterview.copilot.dto.InterviewQuestionResponse;
+import com.aiinterview.copilot.entity.Interview;
+import com.aiinterview.copilot.entity.User;
+import com.aiinterview.copilot.repository.InterviewRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.mongodb.client.result.UpdateResult;
+import org.bson.Document;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.SliceImpl;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class InterviewServiceTests {
+    private final InterviewRepository repository = mock(InterviewRepository.class);
+    private final MongoTemplate mongo = mock(MongoTemplate.class);
+    private final GeminiService gemini = mock(GeminiService.class);
+    private final InterviewService service = new InterviewService(repository, gemini, mongo);
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final AtomicReference<Interview> stored = new AtomicReference<>();
+    private final User owner = user("owner");
+
+    @BeforeEach
+    void setUp() throws Exception {
+        when(repository.insert(any(Interview.class))).thenAnswer(call -> {
+            Interview created = call.getArgument(0);
+            created.setId("session");
+            stored.set(copy(created));
+            return copy(created);
+        });
+        when(repository.findById("session")).thenAnswer(call -> Optional.ofNullable(copy(stored.get())));
+        when(mongo.updateFirst(any(Query.class), any(Update.class), eq(Interview.class))).thenAnswer(call -> {
+            Query query = call.getArgument(0);
+            Update update = call.getArgument(1);
+            synchronized (stored) {
+                Interview current = stored.get();
+                Document match = query.getQueryObject();
+                if (!Objects.equals(current.getRevision(), match.get("revision"))
+                        || !current.getUserId().equals(match.get("userId"))) {
+                    return UpdateResult.acknowledged(0, 0L, null);
+                }
+                ObjectNode merged = mapper.valueToTree(current);
+                ObjectNode changes = mapper.valueToTree(update.getUpdateObject().get("$set"));
+                merged.setAll(changes);
+                stored.set(mapper.treeToValue(merged, Interview.class));
+                return UpdateResult.acknowledged(1, 1L, null);
+            }
+        });
+        when(gemini.generateFirstInterviewQuestion())
+                .thenReturn(new InterviewQuestionResponse("First?", "Java", "Easy"));
+        when(gemini.generateNextInterviewQuestion(anyString(), anyString()))
+                .thenReturn(new InterviewQuestionResponse("Next?", "Java", "Medium"));
+        var evaluation = new InterviewAnswerEvaluationResponse();
+        evaluation.setScore(8);
+        evaluation.setFeedback("Good");
+        when(gemini.evaluateInterviewAnswer(anyString(), anyString())).thenAnswer(call -> {
+            assertThat(stored.get().getAnswers().getLast().getStatus()).isEqualTo("PENDING");
+            return evaluation;
+        });
+    }
+
+    @Test
+    void createsResumesAndCompletesInterviewAndRejectsDelayedAnswers() throws Exception {
+        var started = service.startInterview(owner, 2);
+        String firstId = started.getNextQuestion().getQuestionId();
+        var resumed = service.getLiveInterviewResponse(owner, "session");
+        assertThat(resumed.getQuestionDeadline()).isEqualTo(started.getQuestionDeadline());
+        assertThat(resumed.getNextQuestion().getQuestionId()).isEqualTo(firstId);
+
+        var afterFirst = service.submitAnswer(owner, request(firstId));
+        String secondId = afterFirst.getNextQuestion().getQuestionId();
+        assertThat(secondId).isNotEqualTo(firstId);
+        assertStatus(HttpStatus.CONFLICT, () -> service.submitAnswer(owner, request(firstId)));
+        assertStatus(HttpStatus.CONFLICT, () -> service.retry(owner, "session", firstId));
+        assertThat(service.submitAnswer(owner, request(secondId)).getStatus()).isEqualTo("COMPLETED");
+        assertStatus(HttpStatus.CONFLICT, () -> service.abandon(owner, "session"));
+
+        var results = service.results(owner, "session");
+        assertThat(results.completedAt()).isNotNull();
+        assertThat(results.overallScore()).isEqualTo(8);
+        assertThat(results.answers()).extracting(answer -> answer.getQuestionId()).containsExactly(firstId, secondId);
+        assertThat(results.answers()).allSatisfy(answer -> {
+            assertThat(answer.getSubmittedAt()).isNotNull();
+            assertThat(answer.getEvaluatedAt()).isNotNull();
+            assertThat(answer.getFeedback()).isEqualTo("Good");
+        });
+        verify(gemini, times(2)).evaluateInterviewAnswer(anyString(), anyString());
+    }
+
+    @Test
+    void enforcesOwnershipAndReturnsOnlyOwnerHistory() {
+        String questionId = service.startInterview(owner, 1).getNextQuestion().getQuestionId();
+        User other = user("other");
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.getLiveInterviewResponse(other, "session"));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.submitAnswer(other, request(questionId)));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.retry(other, "session", questionId));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.results(other, "session"));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.abandon(other, "session"));
+        when(repository.findAllByUserId(eq("other"), any(PageRequest.class)))
+                .thenReturn(new SliceImpl<>(List.of()));
+        when(repository.findAllByUserId(eq("owner"), any(PageRequest.class)))
+                .thenReturn(new SliceImpl<>(List.of(copy(stored.get()))));
+        assertThat(service.history(other, 0, 20).getContent()).isEmpty();
+        assertThat(service.history(owner, 0, 20).getContent()).hasSize(1);
+    }
+
+    @Test
+    void handlesManualAbandonmentAndQuestionExpiration() throws Exception {
+        String questionId = service.startInterview(owner, 1).getNextQuestion().getQuestionId();
+        assertThat(service.abandon(owner, "session").getAbandonReason()).isEqualTo("USER_ABANDONED");
+        assertThat(service.abandon(owner, "session").getStatus()).isEqualTo("ABANDONED");
+        assertStatus(HttpStatus.CONFLICT, () -> service.submitAnswer(owner, request(questionId)));
+        String expiredId = service.startInterview(owner, 1).getNextQuestion().getQuestionId();
+        stored.get().setQuestionStartedAt(LocalDateTime.now().minusMinutes(3));
+        assertStatus(HttpStatus.CONFLICT, () -> service.submitAnswer(owner, request(expiredId)));
+        assertThat(service.results(owner, "session").abandonReason()).isEqualTo("QUESTION_EXPIRED");
+        verify(gemini, never()).evaluateInterviewAnswer(anyString(), anyString());
+    }
+
+    @Test
+    void mapsLegacyQuestionsAndUpdatesDocumentsWithoutRevision() {
+        service.startInterview(owner, 1);
+        stored.get().setRevision(null);
+        stored.get().getQuestions().getFirst().setQuestionId(null);
+        String id = service.getLiveInterviewResponse(owner, "session").getNextQuestion().getQuestionId();
+        assertThat(service.getLiveInterviewResponse(owner, "session").getNextQuestion().getQuestionId()).isEqualTo(id);
+        assertThat(service.submitAnswer(owner, request(id)).getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void persistsAnswerAndRetriesFailedEvaluationThenResumesFromSavedEvaluation() throws Exception {
+        String id = service.startInterview(owner, 2).getNextQuestion().getQuestionId();
+        var evaluation = new InterviewAnswerEvaluationResponse();
+        evaluation.setScore(7);
+        doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE)).doReturn(evaluation)
+                .when(gemini).evaluateInterviewAnswer(anyString(), anyString());
+        when(gemini.generateNextInterviewQuestion(anyString(), anyString()))
+                .thenThrow(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT))
+                .thenReturn(new InterviewQuestionResponse("Retry?", "Java", "Hard"));
+        assertStatus(HttpStatus.SERVICE_UNAVAILABLE, () -> service.submitAnswer(owner, request(id)));
+        assertThat(service.getLiveInterviewResponse(owner, "session").getPendingQuestionId()).isEqualTo(id);
+        assertThat(service.results(owner, "session").answers().getFirst().getScore()).isNull();
+        assertStatus(HttpStatus.CONFLICT, () -> service.submitAnswer(owner, request(id)));
+        assertStatus(HttpStatus.CONFLICT, () -> service.retry(owner, "session", id));
+
+        // The accepted answer remains retryable even after its original question deadline.
+        stored.get().setQuestionStartedAt(LocalDateTime.now().minusMinutes(3));
+        allowRetry();
+        assertStatus(HttpStatus.GATEWAY_TIMEOUT, () -> service.retry(owner, "session", id));
+        assertThat(service.results(owner, "session").answers().getFirst().getScore()).isEqualTo(7);
+        allowRetry();
+        assertThat(service.retry(owner, "session", id).getNextQuestion().getQuestion()).isEqualTo("Retry?");
+        assertThat(service.results(owner, "session").answers()).hasSize(1);
+        verify(gemini, times(2)).evaluateInterviewAnswer(anyString(), anyString());
+        verify(gemini, times(2)).generateNextInterviewQuestion(anyString(), anyString());
+    }
+
+    @Test
+    void retryAfterFollowUpOnlyFailureKeepsTheSavedEvaluation() throws Exception {
+        String questionId = service.startInterview(owner, 2).getNextQuestion().getQuestionId();
+        when(gemini.generateNextInterviewQuestion(anyString(), anyString()))
+                .thenThrow(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT))
+                .thenReturn(new InterviewQuestionResponse("Retry follow-up?", "Java", "Medium"));
+
+        assertStatus(HttpStatus.GATEWAY_TIMEOUT, () -> service.submitAnswer(owner, request(questionId)));
+        var before = service.results(owner, "session");
+        var saved = before.answers().getFirst();
+        assertThat(before.questions()).hasSize(1);
+        assertThat(before.answers()).hasSize(1);
+        assertThat(saved.getStatus()).isEqualTo("EVALUATED");
+        assertThat(saved.getScore()).isEqualTo(8);
+        assertThat(saved.getEvaluatedAt()).isNotNull();
+        assertStatus(HttpStatus.CONFLICT, () -> service.retry(owner, "session", questionId));
+        verify(gemini, times(1)).evaluateInterviewAnswer("First?", "An answer");
+        verify(gemini, times(1)).generateNextInterviewQuestion("First?", "An answer");
+
+        allowRetry();
+        var resumed = service.retry(owner, "session", questionId);
+        var after = service.results(owner, "session");
+        assertThat(resumed.getNextQuestion().getQuestionId()).isNotEqualTo(questionId);
+        assertThat(after.questions()).hasSize(2);
+        assertThat(after.answers()).hasSize(1);
+        var finished = after.answers().getFirst();
+        assertThat(finished.getStatus()).isEqualTo("ANSWERED");
+        assertThat(finished.getQuestionId()).isEqualTo(saved.getQuestionId());
+        assertThat(finished.getAnswer()).isEqualTo(saved.getAnswer());
+        assertThat(finished.getSubmittedAt()).isEqualTo(saved.getSubmittedAt());
+        assertThat(finished.getEvaluatedAt()).isEqualTo(saved.getEvaluatedAt());
+        assertThat(finished.getScore()).isEqualTo(saved.getScore());
+        assertThat(finished.getFeedback()).isEqualTo(saved.getFeedback());
+        assertStatus(HttpStatus.CONFLICT, () -> service.retry(owner, "session", questionId));
+        verify(gemini, times(1)).evaluateInterviewAnswer("First?", "An answer");
+        verify(gemini, times(2)).generateNextInterviewQuestion("First?", "An answer");
+    }
+
+
+    @Test
+    void concurrentSubmissionsWithSameRevisionOnlyEvaluateOnce() throws Exception {
+        String id = service.startInterview(owner, 1).getNextQuestion().getQuestionId();
+        var barrier = new CyclicBarrier(2);
+        var reads = new AtomicInteger();
+        when(repository.findById("session")).thenAnswer(call -> {
+            Interview snapshot = copy(stored.get());
+            if (reads.getAndIncrement() < 2) {
+                barrier.await(5, TimeUnit.SECONDS);
+            }
+            return Optional.of(snapshot);
+        });
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(() -> submissionStatus(id));
+            var b = executor.submit(() -> submissionStatus(id));
+            assertThat(List.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(stored.get().getAnswers()).hasSize(1);
+        verify(gemini, times(1)).evaluateInterviewAnswer(anyString(), anyString());
+    }
+
+    private int submissionStatus(String id) {
+        try {
+            service.submitAnswer(owner, request(id));
+            return 200;
+        } catch (ResponseStatusException ex) {
+            return ex.getStatusCode().value();
+        }
+    }
+
+    private void allowRetry() {
+        stored.get().setProcessingUntil(LocalDateTime.now().minusSeconds(1));
+    }
+
+    private Interview copy(Interview interview) {
+        return mapper.convertValue(interview, Interview.class);
+    }
+
+    private static User user(String id) {
+        User user = new User();
+        user.setId(id);
+        return user;
+    }
+
+    private InterviewAnswerRequest request(String questionId) {
+        var request = new InterviewAnswerRequest();
+        request.setInterviewId("session");
+        request.setQuestionId(questionId);
+        request.setAnswer("An answer");
+        return request;
+    }
+
+    private void assertStatus(HttpStatus status, org.assertj.core.api.ThrowableAssert.ThrowingCallable operation) {
+        assertThatThrownBy(operation).isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode()).isEqualTo(status));
+    }
+}

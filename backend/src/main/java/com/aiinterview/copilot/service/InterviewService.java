@@ -1,269 +1,315 @@
 package com.aiinterview.copilot.service;
 
-import com.aiinterview.copilot.dto.InterviewAnswerEvaluationResponse;
-import com.aiinterview.copilot.dto.InterviewQuestionResponse;
-import com.aiinterview.copilot.dto.LiveInterviewResponse;
+import com.aiinterview.copilot.dto.*;
 import com.aiinterview.copilot.entity.Interview;
 import com.aiinterview.copilot.entity.InterviewAnswer;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.repository.InterviewRepository;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class InterviewService {
+    private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final String COMPLETED = "COMPLETED";
+    private static final String ABANDONED = "ABANDONED";
+    private static final String PENDING = "PENDING";
+    private static final String EVALUATED = "EVALUATED";
+    private static final String ANSWERED = "ANSWERED";
+    private static final int QUESTION_SECONDS = 120;
+    private static final int LEASE_SECONDS = 90;
+    private static final int RETRY_SECONDS = 5;
 
     private final InterviewRepository interviewRepository;
     private final GeminiService geminiService;
+    private final MongoTemplate mongoTemplate;
 
-    private static final int QUESTION_TIME_LIMIT_SECONDS = 120;
-
-    private LocalDateTime getQuestionDeadline(Interview interview) {
-
-        if (interview.getQuestionStartedAt() == null) {
-            return null;
-        }
-
-        return interview.getQuestionStartedAt()
-                .plusSeconds(QUESTION_TIME_LIMIT_SECONDS);
-    }
-
-    public InterviewService(
-            InterviewRepository interviewRepository,
-            GeminiService geminiService) {
-
+    public InterviewService(InterviewRepository interviewRepository, GeminiService geminiService,
+                            MongoTemplate mongoTemplate) {
         this.interviewRepository = interviewRepository;
         this.geminiService = geminiService;
+        this.mongoTemplate = mongoTemplate;
     }
 
-    public Interview startInterview(User user, int totalQuestions) {
-
-        if (totalQuestions <= 0 || totalQuestions > 20) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Total questions must be between 1 and 20"
-            );
+    public LiveInterviewResponse startInterview(User user, int totalQuestions) {
+        if (totalQuestions < 1 || totalQuestions > 20) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Total questions must be between 1 and 20");
         }
 
         Interview interview = new Interview();
-
         interview.setUserId(user.getId());
-        interview.setStartedAt(LocalDateTime.now());
+        interview.setStartedAt(now());
         interview.setTotalQuestions(totalQuestions);
-        interview.setAnsweredQuestions(0);
-        interview.setOverallScore(0.0);
-        interview.setStatus("IN_PROGRESS");
-
-        InterviewQuestionResponse firstQuestion =
-                geminiService.generateFirstInterviewQuestion();
-
-        interview.setQuestions(
-                new ArrayList<>(List.of(firstQuestion))
-        );
-
-        interview.setCurrentQuestionIndex(0);
-        interview.setQuestionStartedAt(LocalDateTime.now());
-
-        return interviewRepository.save(interview);
+        interview.setStatus(IN_PROGRESS);
+        interview.setRevision(0L);
+        interview.setQuestions(new ArrayList<>(List.of(newQuestion(geminiService.generateFirstInterviewQuestion()))));
+        interview.setAnswers(new ArrayList<>());
+        interview.setQuestionStartedAt(interview.getStartedAt());
+        return live(interviewRepository.insert(interview));
     }
 
-    public InterviewAnswerEvaluationResponse evaluateAndSaveAnswer(
-            User user,
-            String interviewId,
-            String answer) throws IOException {
-
-        Interview interview =
-                interviewRepository.findById(interviewId)
-                        .orElseThrow(() ->
-                                new ResponseStatusException(HttpStatus.NOT_FOUND, "Interview not found")
-                        );
-
-        if (!interview.getUserId().equals(user.getId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not allowed to access this interview");
+    public LiveInterviewResponse submitAnswer(User user, InterviewAnswerRequest request) {
+        Interview interview = expireIfNeeded(load(user, request.getInterviewId()));
+        requireActiveQuestion(interview, request.getQuestionId());
+        if (pendingAnswer(interview) != null || deadline(interview) == null) {
+            throw conflict("This question already has a submission");
+        }
+        LocalDateTime acceptedAt = now();
+        if (!acceptedAt.isBefore(deadline(interview))) {
+            expireIfNeeded(interview);
+            throw conflict("The question has expired");
         }
 
-        if (!"IN_PROGRESS".equals(interview.getStatus())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Interview is already completed or not active"
-            );
+        InterviewAnswer answer = new InterviewAnswer();
+        answer.setQuestionId(request.getQuestionId());
+        answer.setQuestion(currentQuestion(interview).getQuestion());
+        answer.setAnswer(request.getAnswer());
+        answer.setSubmittedAt(acceptedAt);
+        answer.setStatus(PENDING);
+        interview.getAnswers().add(answer);
+        interview.setAnsweredQuestions(interview.getAnsweredQuestions() + 1);
+        interview.setProcessingUntil(acceptedAt.plusSeconds(LEASE_SECONDS));
+        saveProgress(interview);
+        return process(interview, answer);
+    }
+
+    public LiveInterviewResponse retry(User user, String interviewId, String questionId) {
+        Interview interview = load(user, interviewId);
+        requireActiveQuestion(interview, questionId);
+        InterviewAnswer answer = pendingAnswer(interview);
+        if (answer == null) {
+            throw conflict("There is no accepted answer to retry");
         }
 
-        if (interview.getAnsweredQuestions() >= interview.getTotalQuestions()) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "All interview questions have already been answered"
-            );
+        LocalDateTime now = now();
+        if (interview.getProcessingUntil() != null && now.isBefore(interview.getProcessingUntil())) {
+            throw conflict("Processing is in progress or cooling down");
         }
+        interview.setProcessingUntil(now.plusSeconds(LEASE_SECONDS));
+        saveProgress(interview);
+        return process(interview, answer);
+    }
 
-        if (answer == null || answer.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Answer cannot be empty"
-            );
+    public LiveInterviewResponse getLiveInterviewResponse(User user, String interviewId) {
+        return live(expireIfNeeded(load(user, interviewId)));
+    }
+
+    public LiveInterviewResponse abandon(User user, String interviewId) {
+        Interview interview = expireIfNeeded(load(user, interviewId));
+        if (ABANDONED.equals(interview.getStatus())) {
+            return live(interview);
         }
-
-        List<InterviewQuestionResponse> questions =
-                interview.getQuestions();
-
-        int currentIndex = interview.getCurrentQuestionIndex();
-
-        if (questions == null ||
-                currentIndex < 0 ||
-                currentIndex >= questions.size()) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "No active question available"
-            );
+        if (!IN_PROGRESS.equals(interview.getStatus())) {
+            throw conflict("A completed interview cannot be abandoned");
         }
+        markAbandoned(interview, "USER_ABANDONED");
+        saveProgress(interview);
+        return live(interview);
+    }
 
-        if (interview.getAnsweredQuestions() != currentIndex) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Current question has already been answered"
-            );
+    public Slice<InterviewHistoryEntry> history(User user, int page, int size) {
+        if (page < 0 || size < 1 || size > 50) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Page must be non-negative and size must be 1 to 50");
         }
+        var paging = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startedAt", "id"));
+        return interviewRepository.findAllByUserId(user.getId(), paging).map(stored -> {
+            normalizeLegacyQuestions(stored);
+            Interview interview = expireIfNeeded(stored);
+            return new InterviewHistoryEntry(interview.getId(), interview.getStatus(), interview.getStartedAt(),
+                        interview.getCompletedAt(), interview.getAbandonedAt(), interview.getTotalQuestions(),
+                        interview.getAnsweredQuestions(), interview.getOverallScore());
+        });
+    }
 
-        InterviewQuestionResponse activeQuestion =
-                questions.get(currentIndex);
+    public InterviewResultsResponse results(User user, String interviewId) {
+        Interview interview = expireIfNeeded(load(user, interviewId));
+        return new InterviewResultsResponse(interview.getId(), interview.getStatus(), interview.getStartedAt(),
+                interview.getCompletedAt(), interview.getAbandonedAt(), interview.getAbandonReason(),
+                interview.getTotalQuestions(), interview.getAnsweredQuestions(), interview.getOverallScore(),
+                interview.getQuestions(), interview.getAnswers());
+    }
 
-        String currentQuestion = activeQuestion.getQuestion();
+    private LiveInterviewResponse process(Interview interview, InterviewAnswer answer) {
+        try {
+            if (PENDING.equals(answer.getStatus())) {
+                evaluate(answer);
+                interview.setProcessingUntil(now().plusSeconds(LEASE_SECONDS));
+                saveProgress(interview);
+            }
 
-        LocalDateTime deadline = getQuestionDeadline(interview);
-
-        if (deadline == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Question timer has not started"
-            );
+            if (interview.getAnsweredQuestions() == interview.getTotalQuestions()) {
+                interview.setOverallScore(interview.getAnswers().stream()
+                        .mapToInt(InterviewAnswer::getScore).average().orElse(0));
+                interview.setStatus(COMPLETED);
+                interview.setCompletedAt(now());
+                interview.setQuestionStartedAt(null);
+            } else {
+                InterviewQuestionResponse next = geminiService.generateNextInterviewQuestion(
+                        answer.getQuestion(), answer.getAnswer());
+                interview.getQuestions().add(newQuestion(next));
+                interview.setCurrentQuestionIndex(interview.getCurrentQuestionIndex() + 1);
+                interview.setQuestionStartedAt(now());
+            }
+            answer.setStatus(ANSWERED);
+            interview.setProcessingUntil(null);
+            saveProgress(interview);
+            return live(interview);
+        } catch (IOException ex) {
+            releaseForRetry(interview);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Interview processing failed; retry the accepted answer");
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode().is5xxServerError()) {
+                releaseForRetry(interview);
+            }
+            throw ex;
         }
+    }
 
-        if (!LocalDateTime.now().isBefore(deadline)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Time is up for this question"
-            );
+    private void evaluate(InterviewAnswer answer) throws IOException {
+        var evaluation = geminiService.evaluateInterviewAnswer(answer.getQuestion(), answer.getAnswer());
+        answer.setScore(evaluation.getScore());
+        answer.setStrengths(evaluation.getStrengths());
+        answer.setWeaknesses(evaluation.getWeaknesses());
+        answer.setFeedback(evaluation.getFeedback());
+        answer.setImprovedAnswer(evaluation.getImprovedAnswer());
+        answer.setEvaluatedAt(now());
+        answer.setStatus(EVALUATED);
+    }
+
+    private void releaseForRetry(Interview interview) {
+        interview.setProcessingUntil(now().plusSeconds(RETRY_SECONDS));
+        saveProgress(interview);
+    }
+
+    private Interview load(User user, String interviewId) {
+        Interview interview = interviewRepository.findById(interviewId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Interview not found"));
+        if (!user.getId().equals(interview.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
         }
+        normalizeLegacyQuestions(interview);
+        return interview;
+    }
 
-        InterviewAnswerEvaluationResponse evaluation =
-                geminiService.evaluateInterviewAnswer(
-                        currentQuestion,
-                        answer
-                );
-
-        InterviewAnswer interviewAnswer = new InterviewAnswer();
-
-        interviewAnswer.setStatus("ANSWERED");
-        interviewAnswer.setQuestion(currentQuestion);
-        interviewAnswer.setAnswer(answer);
-        interviewAnswer.setScore(evaluation.getScore());
-        interviewAnswer.setStrengths(evaluation.getStrengths());
-        interviewAnswer.setWeaknesses(evaluation.getWeaknesses());
-        interviewAnswer.setFeedback(evaluation.getFeedback());
-        interviewAnswer.setImprovedAnswer(
-                evaluation.getImprovedAnswer()
-        );
-
+    private void normalizeLegacyQuestions(Interview interview) {
+        if (interview.getQuestions() == null) {
+            interview.setQuestions(new ArrayList<>());
+        }
         if (interview.getAnswers() == null) {
             interview.setAnswers(new ArrayList<>());
         }
-
-        interview.getAnswers().add(interviewAnswer);
-
-        interview.setAnsweredQuestions(
-                interview.getAnsweredQuestions() + 1
-        );
-
-        if (interview.getAnsweredQuestions() >= interview.getTotalQuestions()) {
-
-            double totalScore = interview.getAnswers()
-                    .stream()
-                    .mapToInt(InterviewAnswer::getScore)
-                    .sum();
-
-            double overallScore =
-                    totalScore / interview.getTotalQuestions();
-
-            interview.setOverallScore(overallScore);
-            interview.setStatus("COMPLETED");
-            interview.setCompletedAt(LocalDateTime.now());
-            interview.setQuestionStartedAt(null);
-
-        } else {
-
-            // Generate next question based on previous answer
-            InterviewQuestionResponse nextQuestion =
-                    geminiService.generateNextInterviewQuestion(
-                            currentQuestion,
-                            answer
-                    );
-
-            // Save newly generated question
-            interview.getQuestions().add(nextQuestion);
-
-            // Move to the next question
-            interview.setCurrentQuestionIndex(
-                    interview.getCurrentQuestionIndex() + 1
-            );
-
-            // Start the new question timer
-            interview.setQuestionStartedAt(LocalDateTime.now());
-        }
-
-        interviewRepository.save(interview);
-
-        return evaluation;
-    }
-
-    public LiveInterviewResponse getLiveInterviewResponse(
-            User user,
-            String interviewId) {
-
-        Interview interview = interviewRepository.findById(interviewId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Interview not found"
-                ));
-
-        if (!interview.getUserId().equals(user.getId())) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Access denied"
-            );
-        }
-
-        InterviewQuestionResponse nextQuestion = null;
-
-        if ("IN_PROGRESS".equals(interview.getStatus())) {
-
-            int index = interview.getCurrentQuestionIndex();
-
-            if (interview.getQuestions() != null
-                    && index >= 0
-                    && index < interview.getQuestions().size()) {
-
-                nextQuestion = interview.getQuestions().get(index);
+        for (int i = 0; i < interview.getQuestions().size(); i++) {
+            var question = interview.getQuestions().get(i);
+            if (question.getQuestionId() == null) {
+                question.setQuestionId(UUID.nameUUIDFromBytes(
+                        (interview.getId() + ":" + i).getBytes(StandardCharsets.UTF_8)).toString());
+            }
+            if (i < interview.getAnswers().size() && interview.getAnswers().get(i).getQuestionId() == null) {
+                interview.getAnswers().get(i).setQuestionId(question.getQuestionId());
             }
         }
-
-        return new LiveInterviewResponse(
-                interview.getId(),
-                interview.getStatus(),
-                interview.getAnsweredQuestions(),
-                interview.getTotalQuestions(),
-                nextQuestion,
-                "IN_PROGRESS".equals(interview.getStatus())
-                        ? getQuestionDeadline(interview)
-                        : null
-        );
     }
 
+    private void saveProgress(Interview interview) {
+        Long revision = interview.getRevision();
+        long nextRevision = revision == null ? 1L : revision + 1;
+        Query query = Query.query(Criteria.where("id").is(interview.getId())
+                .and("userId").is(interview.getUserId()).and("revision").is(revision));
+        Update update = new Update().set("revision", nextRevision)
+                .set("questions", interview.getQuestions()).set("answers", interview.getAnswers())
+                .set("currentQuestionIndex", interview.getCurrentQuestionIndex())
+                .set("questionStartedAt", interview.getQuestionStartedAt())
+                .set("answeredQuestions", interview.getAnsweredQuestions()).set("overallScore", interview.getOverallScore())
+                .set("status", interview.getStatus()).set("completedAt", interview.getCompletedAt())
+                .set("abandonedAt", interview.getAbandonedAt()).set("abandonReason", interview.getAbandonReason())
+                .set("processingUntil", interview.getProcessingUntil());
+        if (mongoTemplate.updateFirst(query, update, Interview.class).getMatchedCount() != 1) {
+            throw conflict("Interview changed; reload its current state");
+        }
+        interview.setRevision(nextRevision);
+    }
 
+    private Interview expireIfNeeded(Interview interview) {
+        LocalDateTime deadline = deadline(interview);
+        if (IN_PROGRESS.equals(interview.getStatus()) && pendingAnswer(interview) == null
+                && deadline != null && !now().isBefore(deadline)) {
+            markAbandoned(interview, "QUESTION_EXPIRED");
+            saveProgress(interview);
+        }
+        return interview;
+    }
+
+    private void markAbandoned(Interview interview, String reason) {
+        interview.setStatus(ABANDONED);
+        interview.setAbandonedAt(now());
+        interview.setAbandonReason(reason);
+        interview.setQuestionStartedAt(null);
+        interview.setProcessingUntil(null);
+    }
+
+    private void requireActiveQuestion(Interview interview, String questionId) {
+        var current = currentQuestion(interview);
+        if (!IN_PROGRESS.equals(interview.getStatus()) || current == null
+                || !current.getQuestionId().equals(questionId)) {
+            throw conflict("This question is no longer active");
+        }
+    }
+
+    private InterviewQuestionResponse currentQuestion(Interview interview) {
+        int index = interview.getCurrentQuestionIndex();
+        return index >= 0 && index < interview.getQuestions().size() ? interview.getQuestions().get(index) : null;
+    }
+
+    private InterviewAnswer pendingAnswer(Interview interview) {
+        int index = interview.getCurrentQuestionIndex();
+        if (index < 0 || index >= interview.getAnswers().size()) {
+            return null;
+        }
+        InterviewAnswer answer = interview.getAnswers().get(index);
+        return PENDING.equals(answer.getStatus()) || EVALUATED.equals(answer.getStatus()) ? answer : null;
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    private LocalDateTime deadline(Interview interview) {
+        return interview.getQuestionStartedAt() == null ? null
+                : interview.getQuestionStartedAt().plusSeconds(QUESTION_SECONDS);
+    }
+
+    private InterviewQuestionResponse newQuestion(InterviewQuestionResponse question) {
+        question.setQuestionId(UUID.randomUUID().toString());
+        return question;
+    }
+
+    private LiveInterviewResponse live(Interview interview) {
+        boolean active = IN_PROGRESS.equals(interview.getStatus());
+        InterviewAnswer pending = active ? pendingAnswer(interview) : null;
+        return new LiveInterviewResponse(interview.getId(), interview.getStatus(), interview.getAnsweredQuestions(),
+                interview.getTotalQuestions(), active && pending == null ? currentQuestion(interview) : null,
+                active && pending == null ? deadline(interview) : null,
+                pending == null ? null : pending.getQuestionId(), pending == null ? null : pending.getStatus(),
+                pending == null ? null : interview.getProcessingUntil(), interview.getAbandonReason());
+    }
+
+    private ResponseStatusException conflict(String reason) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, reason);
+    }
 }

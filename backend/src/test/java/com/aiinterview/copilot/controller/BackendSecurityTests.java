@@ -117,6 +117,25 @@ class BackendSecurityTests {
         assertThat(output.getAll()).doesNotContain(rejectedPassword);
     }
 
+    @Test
+    void phaseOneRoutesEnforceAuthenticationAndSubmissionRequiresQuestionId() throws Exception {
+        for (String path : new String[]{"/history", "/session-id/results", "/session-id/live"}) {
+            mvc.perform(get("/api/users/interview" + path)).andExpect(status().isUnauthorized());
+        }
+        mvc.perform(post("/api/users/interview/session-id/abandon")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/users/interview/session-id/questions/question-id/retry"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/users/interview/evaluate").contentType("application/json")
+                        .header("Authorization", authorization()).content("""
+                                {"interviewId":"session-id","answer":"A valid answer"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.fields[0]").value("questionId"));
+        verifyNoInteractions(interviews);
+    }
+
+
     private String authorization() {
         User user = new User();
         user.setId("user-id");

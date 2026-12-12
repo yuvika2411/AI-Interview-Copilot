@@ -1,12 +1,16 @@
 package com.aiinterview.copilot.controller;
 
+import com.aiinterview.copilot.dto.InterviewAnswerRequest;
+import com.aiinterview.copilot.dto.InterviewHistoryEntry;
+import com.aiinterview.copilot.dto.InterviewResultsResponse;
 import com.aiinterview.copilot.dto.LiveInterviewResponse;
-import com.aiinterview.copilot.entity.Interview;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.service.InterviewService;
-import org.springframework.http.ResponseEntity;
+import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/users/interview")
@@ -19,33 +23,44 @@ public class InterviewController {
     }
 
     @PostMapping("/start")
-    public ResponseEntity<LiveInterviewResponse> startInterview(
-            @AuthenticationPrincipal User user,
-            @RequestParam int totalQuestions) {
-
-        Interview interview =
-                interviewService.startInterview(user, totalQuestions);
-
-        LiveInterviewResponse response =
-                interviewService.getLiveInterviewResponse(
-                        user,
-                        interview.getId()
-                );
-
-        return ResponseEntity.ok(response);
+    public LiveInterviewResponse startInterview(@AuthenticationPrincipal User user, @RequestParam int totalQuestions) {
+        return interviewService.startInterview(user, totalQuestions);
     }
 
     @GetMapping("/{interviewId}/live")
-    public ResponseEntity<LiveInterviewResponse> getLiveInterview(
-            @AuthenticationPrincipal User user,
-            @PathVariable String interviewId) {
+    public LiveInterviewResponse getLiveInterview(@AuthenticationPrincipal User user, @PathVariable String interviewId) {
+        return interviewService.getLiveInterviewResponse(user, interviewId);
+    }
 
-        LiveInterviewResponse response =
-                interviewService.getLiveInterviewResponse(
-                        user,
-                        interviewId
-                );
+    @PostMapping("/evaluate")
+    public LiveInterviewResponse evaluateInterviewAnswer(@AuthenticationPrincipal User user,
+                                                         @Valid @RequestBody InterviewAnswerRequest request) {
+        return interviewService.submitAnswer(user, request);
+    }
 
-        return ResponseEntity.ok(response);
+    @PostMapping("/{interviewId}/questions/{questionId}/retry")
+    public LiveInterviewResponse retryAnswer(@AuthenticationPrincipal User user, @PathVariable String interviewId,
+                                             @PathVariable String questionId) {
+        return interviewService.retry(user, interviewId, questionId);
+    }
+
+    @PostMapping("/{interviewId}/abandon")
+    public LiveInterviewResponse abandon(@AuthenticationPrincipal User user, @PathVariable String interviewId) {
+        return interviewService.abandon(user, interviewId);
+    }
+
+    @GetMapping("/history")
+    public HistoryResponse history(@AuthenticationPrincipal User user, @RequestParam(defaultValue = "0") int page,
+                                   @RequestParam(defaultValue = "20") int size) {
+        var history = interviewService.history(user, page, size);
+        return new HistoryResponse(history.getContent(), page, size, history.hasNext());
+    }
+
+    @GetMapping("/{interviewId}/results")
+    public InterviewResultsResponse results(@AuthenticationPrincipal User user, @PathVariable String interviewId) {
+        return interviewService.results(user, interviewId);
+    }
+
+    public record HistoryResponse(List<InterviewHistoryEntry> interviews, int page, int size, boolean hasNext) {
     }
 }

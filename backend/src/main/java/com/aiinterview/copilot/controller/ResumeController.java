@@ -2,7 +2,6 @@ package com.aiinterview.copilot.controller;
 
 import com.aiinterview.copilot.dto.*;
 import com.aiinterview.copilot.entity.User;
-import com.aiinterview.copilot.service.InterviewService;
 import com.aiinterview.copilot.service.ResumeParserService;
 import com.aiinterview.copilot.service.ResumeService;
 import org.springframework.http.ResponseEntity;
@@ -10,7 +9,6 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import jakarta.validation.Valid;
 import java.util.List;
 
 @RestController
@@ -19,15 +17,12 @@ public class ResumeController {
 
     private final ResumeService resumeService;
     private final ResumeParserService resumeParserService;
-    private final InterviewService interviewService;
 
     public ResumeController(
             ResumeService resumeService,
-            ResumeParserService resumeParserService,
-            InterviewService interviewService) {
+            ResumeParserService resumeParserService) {
         this.resumeService = resumeService;
         this.resumeParserService=  resumeParserService;
-        this.interviewService= interviewService;
     }
 
     @PostMapping("/resume")
@@ -92,27 +87,6 @@ public class ResumeController {
                 resumeService.generateInterviewQuestions(user);
 
         return ResponseEntity.ok(questions);
-    }
-
-    @PostMapping("/interview/evaluate")
-    public ResponseEntity<?> evaluateInterviewAnswer(
-            @AuthenticationPrincipal User user,
-            @Valid @RequestBody InterviewAnswerRequest request)
-            throws IOException {
-
-        interviewService.evaluateAndSaveAnswer(
-                user,
-                request.getInterviewId(),
-                request.getAnswer()
-        );
-
-        LiveInterviewResponse response =
-                interviewService.getLiveInterviewResponse(
-                        user,
-                        request.getInterviewId()
-                );
-
-        return ResponseEntity.ok(response);
     }
 
 }

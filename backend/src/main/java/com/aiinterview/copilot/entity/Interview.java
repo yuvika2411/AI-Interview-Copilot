@@ -4,18 +4,24 @@ import com.aiinterview.copilot.dto.InterviewQuestionResponse;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
 @Data
 @Document(collection = "interviews")
+@CompoundIndex(name = "interviews_owner_started", def = "{ 'userId': 1, 'startedAt': -1, '_id': -1 }")
 public class Interview {
 
     @Id
     private String id;
 
     private String userId;
+    private Long revision;
+    private LocalDateTime processingUntil;
+    private LocalDateTime abandonedAt;
+    private String abandonReason;
     private LocalDateTime startedAt;
     private LocalDateTime completedAt;
     private int totalQuestions;

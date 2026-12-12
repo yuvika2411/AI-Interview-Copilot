@@ -14,4 +14,7 @@ public class InterviewAnswerRequest {
     @NotBlank
     @Size(max = 64)
     private String interviewId;
+    @NotBlank
+    @Size(max = 64)
+    private String questionId;
 }

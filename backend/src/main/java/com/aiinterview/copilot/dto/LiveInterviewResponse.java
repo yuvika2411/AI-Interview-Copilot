@@ -15,4 +15,8 @@ public class LiveInterviewResponse {
     private int totalQuestions;
     private InterviewQuestionResponse nextQuestion;
     private LocalDateTime questionDeadline;
+    private String pendingQuestionId;
+    private String processingStatus;
+    private LocalDateTime retryAvailableAt;
+    private String abandonReason;
 }
