@@ -4,6 +4,8 @@ import com.aiinterview.copilot.dto.*;
 import com.aiinterview.copilot.entity.Interview;
 import com.aiinterview.copilot.entity.InterviewAnswer;
 import com.aiinterview.copilot.entity.User;
+import com.aiinterview.copilot.entity.QuestionGrounding;
+import com.aiinterview.copilot.entity.QuestionGrounding.Reference;
 import com.aiinterview.copilot.repository.InterviewRepository;
 import com.aiinterview.copilot.repository.ResumeAnalysisRepository;
 import com.aiinterview.copilot.entity.ResumeAnalysis;
@@ -42,13 +44,16 @@ public class InterviewService {
     private final GeminiService geminiService;
     private final MongoTemplate mongoTemplate;
     private final ResumeAnalysisRepository resumeAnalysisRepository;
+    private final KnowledgeRetrievalService knowledge;
 
     public InterviewService(InterviewRepository interviewRepository, GeminiService geminiService,
-                            MongoTemplate mongoTemplate, ResumeAnalysisRepository resumeAnalysisRepository) {
+                            MongoTemplate mongoTemplate, ResumeAnalysisRepository resumeAnalysisRepository,
+                            KnowledgeRetrievalService knowledge) {
         this.interviewRepository = interviewRepository;
         this.geminiService = geminiService;
         this.mongoTemplate = mongoTemplate;
         this.resumeAnalysisRepository = resumeAnalysisRepository;
+        this.knowledge = knowledge;
     }
 
     public LiveInterviewResponse startInterview(User user, int totalQuestions, String role, String jobDescription) {
@@ -92,19 +97,35 @@ public class InterviewService {
 
     private InterviewQuestionResponse firstRoleQuestion(Interview interview) {
         try {
-            return roleQuestion(interview);
+            var context = JavaBackendInterview.context(interview);
+            return roleQuestion(context, knowledge.lookup(context));
         } catch (IOException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not generate the first question");
         }
     }
 
-    private InterviewQuestionResponse roleQuestion(Interview interview) throws IOException {
-        var context = JavaBackendInterview.context(interview);
-        var question = geminiService.generateRoleQuestion(context);
+    private InterviewQuestionResponse roleQuestion(JavaBackendInterview.QuestionContext context, QuestionGrounding grounding)
+            throws IOException {
+        var question = grounding.references().isEmpty()
+                ? geminiService.generateRoleQuestion(context)
+                : geminiService.generateRoleQuestion(context, grounding.references());
         question.setTopic(context.topic());
         question.setFollowUp(context.followUp());
+        question.setRetrievalStatus(grounding.status());
+        question.setSourceChunkIds(grounding.references().stream().map(Reference::id).toList());
         return newQuestion(question);
     }
+
+    private InterviewQuestionResponse nextRoleQuestion(Interview interview) throws IOException {
+        var context = JavaBackendInterview.context(interview);
+        if (interview.getPendingGrounding() == null) {
+            interview.setPendingGrounding(knowledge.lookup(context));
+            interview.setProcessingUntil(now().plusSeconds(LEASE_SECONDS));
+            saveProgress(interview);
+        }
+        return roleQuestion(context, interview.getPendingGrounding());
+    }
+
 
     public LiveInterviewResponse submitAnswer(User user, InterviewAnswerRequest request) {
         Interview interview = expireIfNeeded(load(user, request.getInterviewId()));
@@ -204,8 +225,9 @@ public class InterviewService {
             } else {
                 var next = interview.getRole() == null
                         ? newQuestion(geminiService.generateNextInterviewQuestion(answer.getQuestion(), answer.getAnswer()))
-                        : roleQuestion(interview);
+                        : nextRoleQuestion(interview);
                 interview.getQuestions().add(next);
+                interview.setPendingGrounding(null);
                 interview.setCurrentQuestionIndex(interview.getCurrentQuestionIndex() + 1);
                 interview.setQuestionStartedAt(now());
             }
@@ -281,7 +303,8 @@ public class InterviewService {
                 .set("answeredQuestions", interview.getAnsweredQuestions()).set("overallScore", interview.getOverallScore())
                 .set("status", interview.getStatus()).set("completedAt", interview.getCompletedAt())
                 .set("abandonedAt", interview.getAbandonedAt()).set("abandonReason", interview.getAbandonReason())
-                .set("processingUntil", interview.getProcessingUntil());
+                .set("processingUntil", interview.getProcessingUntil())
+                .set("pendingGrounding", interview.getPendingGrounding());
         if (mongoTemplate.updateFirst(query, update, Interview.class).getMatchedCount() != 1) {
             throw conflict("Interview changed; reload its current state");
         }
@@ -302,6 +325,7 @@ public class InterviewService {
         interview.setStatus(ABANDONED);
         interview.setAbandonedAt(now());
         interview.setAbandonReason(reason);
+        interview.setPendingGrounding(null);
         interview.setQuestionStartedAt(null);
         interview.setProcessingUntil(null);
     }

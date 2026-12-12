@@ -4,6 +4,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.aiinterview.copilot.entity.QuestionGrounding.Status;
+
+import java.util.List;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -19,6 +22,10 @@ public class InterviewQuestionResponse {
     private String topic;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean followUp;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Status retrievalStatus;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> sourceChunkIds;
 
     public InterviewQuestionResponse(String question, String category, String difficulty) {
         this.question = question;

@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /** Selects the topic and projects candidate text onto a role-specific technical vocabulary. */
 final class JavaBackendInterview {
@@ -51,6 +52,14 @@ final class JavaBackendInterview {
 
     static boolean isTopic(String name) {
         return Arrays.stream(Topic.values()).anyMatch(topic -> topic.name().equals(name));
+    }
+
+    static List<String> searchTerms(QuestionContext context) {
+        Topic topic = Topic.valueOf(context.topic());
+        List<String> latest = context.recentTurns().isEmpty() ? List.of() : context.recentTurns().getLast().answerConcepts();
+        return Stream.of(latest, context.jobRequirements(), context.resumeSkills()).flatMap(List::stream)
+                .filter(signal -> topic.terms.stream().anyMatch(term -> term.label().equals(signal)))
+                .distinct().limit(12).toList();
     }
 
     private static List<String> signals(String text) {

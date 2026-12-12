@@ -21,6 +21,7 @@ public class Interview {
     private String role;
     private String jobDescription;
     private List<String> roleResumeSkills;
+    private QuestionGrounding pendingGrounding;
     private Long revision;
     private LocalDateTime processingUntil;
     private LocalDateTime abandonedAt;

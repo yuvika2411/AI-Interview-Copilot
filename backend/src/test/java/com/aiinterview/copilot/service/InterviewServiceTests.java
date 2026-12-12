@@ -5,6 +5,7 @@ import com.aiinterview.copilot.dto.InterviewAnswerRequest;
 import com.aiinterview.copilot.dto.InterviewQuestionResponse;
 import com.aiinterview.copilot.entity.Interview;
 import com.aiinterview.copilot.entity.ResumeAnalysis;
+import com.aiinterview.copilot.entity.QuestionGrounding;
 import com.aiinterview.copilot.dto.LiveInterviewResponse;
 import com.aiinterview.copilot.repository.ResumeAnalysisRepository;
 import com.aiinterview.copilot.entity.User;
@@ -42,13 +43,15 @@ class InterviewServiceTests {
     private final MongoTemplate mongo = mock(MongoTemplate.class);
     private final GeminiService gemini = mock(GeminiService.class);
     private final ResumeAnalysisRepository resumes = mock(ResumeAnalysisRepository.class);
-    private final InterviewService service = new InterviewService(repository, gemini, mongo, resumes);
+    private final KnowledgeRetrievalService knowledge = mock(KnowledgeRetrievalService.class);
+    private final InterviewService service = new InterviewService(repository, gemini, mongo, resumes, knowledge);
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final AtomicReference<Interview> stored = new AtomicReference<>();
     private final User owner = user("owner");
 
     @BeforeEach
     void setUp() throws Exception {
+        when(knowledge.lookup(any())).thenReturn(new QuestionGrounding(QuestionGrounding.Status.DISABLED, List.of()));
         when(repository.insert(any(Interview.class))).thenAnswer(call -> {
             Interview created = call.getArgument(0);
             created.setId("session");
@@ -330,6 +333,85 @@ class InterviewServiceTests {
         assertThat(next.getNextQuestion().getFollowUp()).isNull();
         verifyNoInteractions(resumes);
         verify(gemini, never()).generateRoleQuestion(any());
+    }
+
+    @Test
+    void groundedQuestionStoresSourceIdsAndRetryReusesTheSameReferences() throws Exception {
+        when(resumes.findByUserId("owner")).thenReturn(Optional.empty());
+        var firstRefs = List.of(
+                new QuestionGrounding.Reference("java-hashmap", "https://example.test/java", "1", "Public excerpt"),
+                new QuestionGrounding.Reference("java-collections", "https://example.test/collection", "1", "Other excerpt"));
+        var nextRefs = List.of(
+                new QuestionGrounding.Reference("java-hashmap", "https://example.test/java", "1", "Public excerpt"),
+                new QuestionGrounding.Reference("java-concurrency", "https://example.test/concurrency", "1", "Other public excerpt"));
+        when(knowledge.lookup(any())).thenReturn(new QuestionGrounding(QuestionGrounding.Status.GROUNDED, firstRefs),
+                new QuestionGrounding(QuestionGrounding.Status.GROUNDED, nextRefs));
+        when(gemini.generateRoleQuestion(any(), eq(firstRefs)))
+                .thenReturn(new InterviewQuestionResponse("Opening?", "Technical", "Easy"));
+        when(gemini.generateRoleQuestion(any(), eq(nextRefs)))
+                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .thenReturn(new InterviewQuestionResponse("Follow-up?", "Technical", "Medium"));
+
+        var start = service.startInterview(owner, 2, "JAVA_BACKEND_DEVELOPER", null);
+        assertThat(start.getNextQuestion().getRetrievalStatus()).isEqualTo(QuestionGrounding.Status.GROUNDED);
+        assertThat(start.getNextQuestion().getSourceChunkIds()).containsExactly("java-hashmap", "java-collections");
+        var request = roleAnswer(start, "I use HashMap for keyed lookups.");
+        assertStatus(HttpStatus.SERVICE_UNAVAILABLE, () -> service.submitAnswer(owner, request));
+        assertThat(stored.get().getPendingGrounding().references()).containsExactlyElementsOf(nextRefs);
+        var savedAt = service.results(owner, "session").answers().getFirst().getEvaluatedAt();
+
+        allowRetry();
+        var resumed = service.retry(owner, "session", request.getQuestionId());
+        assertThat(resumed.getNextQuestion().getSourceChunkIds()).containsExactly("java-hashmap", "java-concurrency");
+        assertThat(resumed.getNextQuestion().getFollowUp()).isTrue();
+        assertThat(stored.get().getPendingGrounding()).isNull();
+        assertThat(service.results(owner, "session").answers().getFirst().getEvaluatedAt()).isEqualTo(savedAt);
+        verify(knowledge, times(2)).lookup(any());
+        verify(gemini, times(2)).generateRoleQuestion(any(), eq(nextRefs));
+        verify(gemini).evaluateInterviewAnswer("Opening?", request.getAnswer());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = QuestionGrounding.Status.class,
+            names = {"DISABLED", "UNAVAILABLE", "NO_MATCH"})
+    void retrievalFallbackUsesPhaseTwoPromptAndRecordsStatus(QuestionGrounding.Status status) throws Exception {
+        when(resumes.findByUserId("owner")).thenReturn(Optional.empty());
+        when(knowledge.lookup(any())).thenReturn(new QuestionGrounding(status, List.of()));
+        when(gemini.generateRoleQuestion(any()))
+                .thenReturn(new InterviewQuestionResponse("Opening?", "Technical", "Easy"));
+        var start = service.startInterview(owner, 1, "JAVA_BACKEND_DEVELOPER", null);
+        assertThat(start.getNextQuestion().getRetrievalStatus()).isEqualTo(status);
+        assertThat(start.getNextQuestion().getSourceChunkIds()).isEmpty();
+        verify(gemini).generateRoleQuestion(any());
+        verify(gemini, never()).generateRoleQuestion(any(), anyList());
+    }
+
+    @Test
+    void retryKeepsTheSavedFallbackEvenIfRetrievalWouldNowSucceed() throws Exception {
+        when(resumes.findByUserId("owner")).thenReturn(Optional.empty());
+        var unavailable = new QuestionGrounding(QuestionGrounding.Status.UNAVAILABLE, List.of());
+        var recovered = new QuestionGrounding(QuestionGrounding.Status.GROUNDED, List.of(
+                new QuestionGrounding.Reference("java-hashmap", "https://example.test/java", "1", "Excerpt")));
+        when(knowledge.lookup(any())).thenReturn(unavailable, unavailable, recovered);
+        when(gemini.generateRoleQuestion(any()))
+                .thenReturn(new InterviewQuestionResponse("Opening?", "Technical", "Easy"))
+                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .thenReturn(new InterviewQuestionResponse("Follow-up?", "Technical", "Medium"));
+
+        var start = service.startInterview(owner, 2, "JAVA_BACKEND_DEVELOPER", null);
+        var request = roleAnswer(start, "I use HashMap for keyed lookups.");
+        assertStatus(HttpStatus.SERVICE_UNAVAILABLE, () -> service.submitAnswer(owner, request));
+        assertThat(stored.get().getPendingGrounding()).isEqualTo(unavailable);
+        var evaluatedAt = service.results(owner, "session").answers().getFirst().getEvaluatedAt();
+
+        allowRetry();
+        var resumed = service.retry(owner, "session", request.getQuestionId());
+        assertThat(resumed.getNextQuestion().getRetrievalStatus()).isEqualTo(QuestionGrounding.Status.UNAVAILABLE);
+        assertThat(resumed.getNextQuestion().getSourceChunkIds()).isEmpty();
+        assertThat(service.results(owner, "session").answers().getFirst().getEvaluatedAt()).isEqualTo(evaluatedAt);
+        verify(knowledge, times(2)).lookup(any());
+        verify(gemini).evaluateInterviewAnswer("Opening?", request.getAnswer());
+        verify(gemini, never()).generateRoleQuestion(any(), anyList());
     }
 
     private InterviewAnswerRequest roleAnswer(LiveInterviewResponse state, String text) {

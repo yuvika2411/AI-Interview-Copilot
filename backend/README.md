@@ -124,3 +124,7 @@ The command upserts embeddings into `java_interview_knowledge` and reports how m
 ## Atlas index for Java interview knowledge
 
 After ingestion, create an Atlas Vector Search index named `java_interview_vector` on `java_interview_knowledge` using `src/main/resources/rag/atlas-index-768.json`. Match its dimensions to `RAG_DIMENSIONS` and wait for the index to become queryable. Configure its name with `RAG_VECTOR_INDEX` and the score cutoff with `RAG_MINIMUM_SCORE` (default `0.65`). The search filters by topic and embedding profile, requests three results, and preserves their relevance order after applying the score cutoff.
+
+## Grounded Java interview questions
+
+Set `RAG_ENABLED=true` after the Atlas index is queryable. Java still chooses the topic and follow-up behavior. Gemini receives up to three public excerpts in Atlas relevance order. The question stores their IDs and its retrieval status. The `DISABLED`, `UNAVAILABLE`, and `NO_MATCH` statuses use the Phase 2 prompt with no excerpts. When next-question generation fails after answer evaluation, retry reuses the stored retrieval decision and evaluation. Candidate text stays out of the public collection.

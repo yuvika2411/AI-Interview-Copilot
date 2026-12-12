@@ -1,12 +1,17 @@
 package com.aiinterview.copilot.service;
 
+import com.aiinterview.copilot.entity.QuestionGrounding;
+import com.aiinterview.copilot.entity.QuestionGrounding.Reference;
+import com.aiinterview.copilot.entity.QuestionGrounding.Status;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mongodb.MongoException;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.ReplaceOptions;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 
@@ -28,12 +33,14 @@ class KnowledgeRetrievalService {
     private final MongoTemplate mongo;
     private final GeminiService gemini;
     private final ObjectMapper mapper;
+    private final boolean enabled;
     private final String model;
     private final int dimensions;
     private final String index;
     private final double minimumScore;
 
     KnowledgeRetrievalService(MongoTemplate mongo, GeminiService gemini, ObjectMapper mapper,
+                              @Value("${rag.enabled}") boolean enabled,
                               @Value("${rag.embedding-model}") String model,
                               @Value("${rag.dimensions}") int dimensions,
                               @Value("${rag.index}") String index,
@@ -45,10 +52,23 @@ class KnowledgeRetrievalService {
         this.mongo = mongo;
         this.gemini = gemini;
         this.mapper = mapper;
+        this.enabled = enabled;
         this.model = model;
         this.dimensions = dimensions;
         this.index = index;
         this.minimumScore = minimumScore;
+    }
+
+    QuestionGrounding lookup(JavaBackendInterview.QuestionContext context) {
+        if (!enabled) {
+            return new QuestionGrounding(Status.DISABLED, List.of());
+        }
+        try {
+            List<Reference> references = search(context.topic(), JavaBackendInterview.searchTerms(context));
+            return new QuestionGrounding(references.isEmpty() ? Status.NO_MATCH : Status.GROUNDED, references);
+        } catch (MongoException | DataAccessException | IllegalStateException ex) {
+            return new QuestionGrounding(Status.UNAVAILABLE, List.of());
+        }
     }
 
     List<Reference> search(String topic, List<String> terms) {
@@ -139,9 +159,6 @@ class KnowledgeRetrievalService {
     }
 
     record Chunk(String id, String topic, String source, String version, String excerpt) {
-    }
-
-    record Reference(String id, String source, String version, String excerpt) {
     }
 
     record Ingestion(int updated, int skipped) {

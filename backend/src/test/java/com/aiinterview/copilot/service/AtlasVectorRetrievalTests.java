@@ -22,7 +22,7 @@ class AtlasVectorRetrievalTests {
     @SuppressWarnings("unchecked")
     private final MongoCollection<Document> collection = mock(MongoCollection.class);
     private final KnowledgeRetrievalService retrieval = new KnowledgeRetrievalService(
-            mongo, gemini, new ObjectMapper(), "gemini-embedding-001", 2, "test-vector", 0.65);
+            mongo, gemini, new ObjectMapper(), true, "gemini-embedding-001", 2, "test-vector", 0.65);
 
     @Test
     void filtersByTopicAndEmbeddingProfileAndRequestsThreeResultsFromAtlas() {
