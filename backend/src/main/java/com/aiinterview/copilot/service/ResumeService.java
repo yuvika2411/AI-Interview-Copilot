@@ -2,6 +2,7 @@ package com.aiinterview.copilot.service;
 
 import com.aiinterview.copilot.dto.InterviewQuestionResponse;
 import com.aiinterview.copilot.dto.ResumeAnalysisResponse;
+import com.aiinterview.copilot.dto.ResumeProfile;
 import com.aiinterview.copilot.dto.ResumeFeedbackResponse;
 import com.aiinterview.copilot.dto.ResumeUploadResponse;
 import com.aiinterview.copilot.entity.ResumeAnalysis;
@@ -46,6 +47,7 @@ public class ResumeService {
 
         resumeParserService.validatePdf(file);
 
+        String source = fingerprint(file);
         Map<String, Object> uploadResult =
                 cloudinaryService.uploadResume(
                         file,
@@ -65,6 +67,7 @@ public class ResumeService {
         }
 
         user.setResumeUrl(resumeUrl);
+        user.setResumeFingerprint(source);
         user.setResumePublicId(resumePublicId);
         userRepository.save(user);
 
@@ -79,6 +82,7 @@ public class ResumeService {
         if (user.getResumePublicId() != null) {
             cloudinaryService.deleteResume(user.getResumePublicId());
             user.setResumeUrl(null);
+            user.setResumeFingerprint(null);
             user.setResumePublicId(null);
             userRepository.save(user);
         }
@@ -86,6 +90,10 @@ public class ResumeService {
     }
 
     public ResumeAnalysisResponse analyzeResume( User user, MultipartFile file) throws IOException {
+        String source = user.getResumeFingerprint();
+        if (source != null && !source.equals(fingerprint(file))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Select the currently uploaded PDF before analyzing");
+        }
         String resumeText = resumeParserService.extractText(file);
         if (resumeText.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Resume has no extractable text");
@@ -96,6 +104,15 @@ public class ResumeService {
                         .findByUserId(user.getId())
                         .orElseGet(ResumeAnalysis::new);
 
+        var currentUser = userRepository.findById(user.getId()).orElse(user);
+        if (!java.util.Objects.equals(source, currentUser.getResumeFingerprint())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A newer resume was uploaded");
+        }
+        if (!resumeAnalysis.isFor(user)) {
+            resumeAnalysis.setConfirmedProfile(null);
+            resumeAnalysis.setTargetRole(null);
+        }
+        resumeAnalysis.setSourceFingerprint(source);
         resumeAnalysis.setUserId(user.getId());
 
         resumeAnalysis.setName(analysis.getName());
@@ -106,6 +123,7 @@ public class ResumeService {
         resumeAnalysis.setProjects(analysis.getProjects());
         resumeAnalysis.setCertifications(analysis.getCertifications());
         resumeAnalysis.setAchievements(analysis.getAchievements());
+        resumeAnalysis.setProfessionalLinks(analysis.getProfessionalLinks());
 
         resumeAnalysisRepository.save(resumeAnalysis);
 
@@ -115,11 +133,39 @@ public class ResumeService {
     public ResumeAnalysisResponse getResumeAnalysis(User user){
         ResumeAnalysis resumeAnalysis= resumeAnalysisRepository
                 .findByUserId(user.getId())
+                .filter(saved -> saved.isFor(user))
                 .orElseThrow(() ->
                         new ResponseStatusException(HttpStatus.NOT_FOUND, "Resume analysis not found")
                 );
 
         return convertToResponse(resumeAnalysis);
+    }
+
+    public ResumeProfile getProfile(User user) {
+        var saved = resumeAnalysisRepository.findByUserId(user.getId()).filter(analysis -> analysis.isFor(user))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Analyze your current resume first"));
+        return new ResumeProfile(saved.getSourceFingerprint(), convertToResponse(saved), saved.getConfirmedProfile(), saved.getTargetRole());
+    }
+
+    public ResumeProfile confirmProfile(User user, ResumeProfile.Confirmation confirmation) {
+        if (!java.util.Objects.equals(user.getResumeFingerprint(), confirmation.sourceFingerprint())
+                || resumeAnalysisRepository.updateConfirmedProfile(user.getId(), confirmation.sourceFingerprint(),
+                        confirmation.profile(), confirmation.targetRole()) == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Review the latest resume analysis before confirming");
+        }
+        return getProfile(user);
+    }
+
+    private static String fingerprint(MultipartFile file) throws IOException {
+        try (var input = file.getInputStream()) {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is unavailable", ex);
+        }
     }
 
     private ResumeAnalysisResponse convertToResponse(
@@ -133,7 +179,8 @@ public class ResumeService {
                 analysis.getExperience(),
                 analysis.getProjects(),
                 analysis.getCertifications(),
-                analysis.getAchievements()
+                analysis.getAchievements(),
+                analysis.getProfessionalLinks() == null ? List.of() : analysis.getProfessionalLinks()
         );
     }
 
@@ -143,6 +190,7 @@ public class ResumeService {
         ResumeAnalysis analysis =
                 resumeAnalysisRepository
                         .findByUserId(user.getId())
+                        .filter(saved -> saved.isFor(user))
                         .orElseThrow(() ->
                                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Resume analysis not found")
                         );
@@ -156,6 +204,7 @@ public class ResumeService {
         ResumeAnalysis analysis =
                 resumeAnalysisRepository
                         .findByUserId(user.getId())
+                        .filter(saved -> saved.isFor(user))
                         .orElseThrow(() ->
                                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Resume analysis not found")
                         );

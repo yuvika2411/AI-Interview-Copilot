@@ -18,6 +18,8 @@ public class InterviewQuestionResponse {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String questionId;
+    private CodingPractice.Kind kind;
+    private CodingPractice.Problem codingProblem;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String topic;
     @JsonInclude(JsonInclude.Include.NON_NULL)

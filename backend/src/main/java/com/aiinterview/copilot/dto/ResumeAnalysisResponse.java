@@ -36,4 +36,12 @@ public class ResumeAnalysisResponse {
     @NotNull
     @Size(max = 50)
     private List<@NotNull @Size(max = 2000) String> achievements;
+    @Size(max = 10)
+    private List<@NotNull @Size(max = 500) String> professionalLinks;
+
+    public ResumeAnalysisResponse(String name, String email, List<String> skills, List<ResumeEducation> education,
+                                  List<ResumeExperience> experience, List<ResumeProject> projects,
+                                  List<String> certifications, List<String> achievements) {
+        this(name, email, skills, education, experience, projects, certifications, achievements, List.of());
+    }
 }

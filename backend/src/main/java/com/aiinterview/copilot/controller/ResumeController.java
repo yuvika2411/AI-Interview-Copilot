@@ -9,6 +9,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
+import jakarta.validation.Valid;
 import java.util.List;
 
 @RestController
@@ -67,6 +68,17 @@ public class ResumeController {
                 resumeService.getResumeAnalysis(user);
 
         return ResponseEntity.ok(analysis);
+    }
+
+    @GetMapping("/resume/profile")
+    public ResumeProfile resumeProfile(@AuthenticationPrincipal User user) {
+        return resumeService.getProfile(user);
+    }
+
+    @PutMapping("/resume/profile")
+    public ResumeProfile confirmResumeProfile(@AuthenticationPrincipal User user,
+                                              @Valid @RequestBody ResumeProfile.Confirmation confirmation) {
+        return resumeService.confirmProfile(user, confirmation);
     }
 
     @GetMapping("/resume/feedback")

@@ -1,5 +1,6 @@
 package com.aiinterview.copilot.entity;
 
+import com.aiinterview.copilot.dto.InterviewRound;
 import com.aiinterview.copilot.dto.InterviewQuestionResponse;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
@@ -19,8 +20,14 @@ public class Interview {
 
     private String userId;
     private String role;
+    private InterviewRound round;
+    private boolean proctored;
+    private String focus;
+    private List<com.aiinterview.copilot.dto.ProctoredEvent.Recorded> proctoredEvents;
+    private List<com.aiinterview.copilot.dto.CodingPractice.Kind> questionPlan;
     private String jobDescription;
     private List<String> roleResumeSkills;
+    private List<String> customResumeContext;
     private QuestionGrounding pendingGrounding;
     private Long revision;
     private LocalDateTime processingUntil;
@@ -32,6 +39,7 @@ public class Interview {
     private int answeredQuestions;
     private double overallScore;
     private String status;
+    private com.aiinterview.copilot.dto.InterviewDifficulty difficulty;
     private List<InterviewAnswer> answers;
 
     private List<InterviewQuestionResponse> questions;

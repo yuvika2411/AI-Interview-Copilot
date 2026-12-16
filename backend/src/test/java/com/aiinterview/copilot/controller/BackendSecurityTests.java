@@ -44,6 +44,7 @@ class BackendSecurityTests {
     @MockitoBean UserRepository users;
     @MockitoBean CustomUserDetailsService userDetails;
     @MockitoBean UserService userService;
+    @MockitoBean com.aiinterview.copilot.service.GoogleSignIn googleSignIn;
     @MockitoBean ResumeService resumes;
     @MockitoBean InterviewService interviews;
 
@@ -148,8 +149,13 @@ class BackendSecurityTests {
                 .andExpect(status().isOk());
         mvc.perform(post("/api/users/interview/start").param("totalQuestions", "2").header("Authorization", header)
                         .contentType("application/json").content("""
-                                {"role":"UNKNOWN"}
+                                {"role":"Frontend Developer","jobDescription":"React and TypeScript"}
                                 """))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/users/interview/start").param("totalQuestions", "2").header("Authorization", header)
+                        .contentType("application/json").content("""
+                                {"role":"%s"}
+                                """.formatted("R".repeat(121))))
                 .andExpect(status().isBadRequest());
         org.mockito.Mockito.verify(interviews).startInterview(
                 org.mockito.ArgumentMatchers.any(User.class), org.mockito.ArgumentMatchers.eq(2),
@@ -158,6 +164,10 @@ class BackendSecurityTests {
                 org.mockito.ArgumentMatchers.any(User.class), org.mockito.ArgumentMatchers.eq(2),
                 org.mockito.ArgumentMatchers.eq("JAVA_BACKEND_DEVELOPER"),
                 org.mockito.ArgumentMatchers.eq("Spring Boot and PostgreSQL"));
+        org.mockito.Mockito.verify(interviews).startInterview(
+                org.mockito.ArgumentMatchers.any(User.class), org.mockito.ArgumentMatchers.eq(2),
+                org.mockito.ArgumentMatchers.eq("Frontend Developer"),
+                org.mockito.ArgumentMatchers.eq("React and TypeScript"));
     }
 
     private String authorization() {

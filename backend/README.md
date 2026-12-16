@@ -139,3 +139,21 @@ java -jar target/ai-interview-copilot-0.0.1-SNAPSHOT.jar --rag.command=evaluate-
 ```
 
 Local mode embeds the bundled corpus and queries with Gemini, then ranks them with exact in-memory cosine similarity. Atlas mode queries an ingested corpus through the configured Atlas index. The result header identifies the mode and reports macro Recall@3 for the labeled queries. Fixtures marked for comparison use the same synthetic interview inputs in both prompts. The output reports complete pairs, failed generation calls with their HTTP status, and pairs excluded because retrieval returned no suitable references.
+
+## Student profiles and technical practice
+
+Resume upload and analysis use the existing Cloudinary and Gemini settings. The API ties analysis and confirmed edits to the uploaded PDF fingerprint. A confirmed profile is stored separately from original extraction. Uploading a different PDF makes its previous analysis unavailable until the new PDF is analyzed successfully.
+
+To enable coding questions, configure a private Judge0 CE deployment and set the backend-only variables:
+
+| Variable | Purpose |
+|---|---|
+| `JUDGE0_URL` | Base URL of your private, isolated judge. Leave unset to offer Fundamentals only. |
+| `JUDGE0_TOKEN` | Authentication token sent as the Judge0 `X-Auth-Token` header, where required. |
+| `JUDGE0_JAVA_LANGUAGE_ID` | Java language ID from that instance's `/languages` endpoint. The default is 62. |
+
+Do not deploy the judge worker with access to the application database or credentials. Check your instance's allowed time, memory and network configuration before enabling it. The app submits with networking disabled and bounded execution limits. See [Judge0 CE submission documentation](https://ce.judge0.com/docs).
+
+Mixed rounds alternate fundamentals and coding. They accept 2–5 questions. Coding-only rounds accept 1–2 questions from the reviewed problem set. Reports calculate the arithmetic mean of the saved question scores. Each coding score equals 10 × the fraction of graded tests passed. The displayed rubric dimension averages use saved rubric evaluations, so coding scores contribute to the overall score without being treated as rubric dimensions.
+
+Proctored Practice stores only allowlisted interruption events on the session. Camera and microphone media stay in the browser. The app uses these events for informational warnings and the report, without changing scores.

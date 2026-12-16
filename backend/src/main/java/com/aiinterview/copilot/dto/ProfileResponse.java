@@ -13,6 +13,12 @@ public class ProfileResponse {
     private String name;
     private String email;
     private String resumeUrl;
+    private String headline;
+    private String location;
+    private String summary;
+    private java.util.List<String> skills;
+    private String photo;
+    private boolean passwordLogin;
 
     public ProfileResponse(
             String id,
