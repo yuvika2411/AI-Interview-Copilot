@@ -1,135 +1,173 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource/inter/latin-400.css'
-import '@fontsource/inter/latin-500.css'
-import '@fontsource/inter/latin-600.css'
-import '@fontsource/inter/latin-700.css'
-import '@fontsource/space-grotesk/latin-600.css'
-import '@fontsource/space-grotesk/latin-700.css'
-import InterviewSetup from './InterviewSetup.jsx'
+import '@fontsource-variable/dm-sans'
+import '@fontsource/instrument-serif/latin-400.css'
+import { AuthPage, OnboardingPage } from './pages/AccountPages.jsx'
+import LandingPage from './pages/LandingPage.jsx'
+import StudentWorkspace from './StudentWorkspace.jsx'
+import { api } from './studentApi.js'
 import './index.css'
+import './public.css'
 
-const apiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
-
-function InterviewPreview() {
-  return (
-    <aside className="studio-story" aria-labelledby="preview-title">
-      <div className="story-inner">
-        <p className="studio-headline">Practice for the questions <span>that come next.</span></p>
-        <div className="preview-card">
-          <h2 id="preview-title" className="preview-label">Mock interview preview</h2>
-          <div className="preview-meta">
-            <p className="preview-role">Java Backend Developer</p>
-            <p className="preview-count">Question 2 of 5</p>
-          </div>
-          <p className="preview-question">
-            How would you use EXPLAIN ANALYZE to check whether a PostgreSQL index helps a query?
-          </p>
-          <dl className="preview-feedback">
-            <dt>Example feedback</dt>
-            <dd>Check that PostgreSQL uses the index, then compare actual execution times before and after.</dd>
-          </dl>
-        </div>
-      </div>
-    </aside>
-  )
+function readAuthHash() {
+  if (location.hash === '#/signin') return { view: 'auth', register: false }
+  if (location.hash === '#/signup') return { view: 'auth', register: true }
+  return { view: 'landing', register: false }
 }
 
 function App() {
+  const initial = readAuthHash()
   const [session, setSession] = useState(null)
+  const [view, setView] = useState(initial.view)
+  const [register, setRegister] = useState(initial.register)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const [onboarding, setOnboarding] = useState(false)
 
-  async function signIn(event) {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const email = form.get('email').trim()
+  useEffect(() => {
+    if (session) return
+    function syncFromHash() {
+      const next = readAuthHash()
+      setView(next.view)
+      setRegister(next.register)
+      setError('')
+    }
+    window.addEventListener('hashchange', syncFromHash)
+    return () => window.removeEventListener('hashchange', syncFromHash)
+  }, [session])
+
+  useEffect(() => {
+    if (session) return
+    if (view === 'landing') {
+      document.title = 'AI Interview Copilot | Resume-based interview practice'
+    } else {
+      document.title = `${register ? 'Create account' : 'Sign in'} | AI Interview Copilot`
+    }
+  }, [session, view, register])
+
+  useEffect(() => {
+    function expireSession() {
+      setSession(null)
+      setView('auth')
+      setRegister(false)
+      location.hash = '#/signin'
+      setError('Your session expired. Sign in again to continue.')
+    }
+    window.addEventListener('copilot:session-expired', expireSession)
+    return () => window.removeEventListener('copilot:session-expired', expireSession)
+  }, [])
+
+  function openAuth(isRegister) {
+    setError('')
+    setRegister(isRegister)
+    setView('auth')
+    location.hash = isRegister ? '#/signup' : '#/signin'
+  }
+
+  function openLanding() {
+    setError('')
+    setView('landing')
+    if (location.hash === '#/signin' || location.hash === '#/signup') {
+      location.hash = '#/'
+    }
+  }
+
+  async function authenticateGoogle(credential) {
+    if (pending || !credential) return
     setPending(true)
     setError('')
-
     try {
-      const response = await fetch(`${apiBase}/api/users/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password: form.get('password') }),
-        signal: AbortSignal.timeout(15000),
-      })
-
-      if (response.status === 401) {
-        setError('Email or password is incorrect.')
-        return
-      }
-      if (response.status === 400) {
-        setError('Enter a valid email address and password.')
-        return
-      }
-      if (!response.ok) {
-        setError('Sign-in is temporarily unavailable. Try again in a moment.')
-        return
-      }
-
-      const { token } = await response.json()
-      if (typeof token !== 'string' || !token.trim()) {
-        throw new Error('Missing sign-in token')
-      }
-      setShowPassword(false)
-      setSession({ email, token })
-    } catch {
-      setError('Could not complete sign-in. Check your connection and try again.')
+      const { token, email, needsOnboarding } = await api('/login/google', null, { method: 'POST', data: { credential } })
+      if (!token) throw new Error()
+      location.hash = needsOnboarding ? '#/onboarding' : '#/dashboard'
+      setOnboarding(needsOnboarding)
+      setSession({ token, email })
+    } catch (err) {
+      setError(err.status === 409 ? 'An account already uses that email. Sign in with your password.' : 'Google sign-in could not be completed.')
     } finally {
       setPending(false)
     }
   }
 
-  return (
-    <div className="studio">
-      <header className="studio-brand">
-        <span className="brand-mark" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 5h16v11H9l-5 4V5Z" />
-            <path d="m8 9 2 2-2 2m5 0h3" />
-          </svg>
-        </span>
-        AI Interview Copilot
-      </header>
-      <main className="studio-form" aria-labelledby="screen-title">
-        <div className="auth-shell">
-          {session ? (
-            <InterviewSetup apiBase={apiBase} session={session} onSignOut={() => setSession(null)} />
-          ) : (
-            <>
-              <h1 id="screen-title" className="auth-title">Sign in</h1>
-              <p className="auth-intro">Access your interview practice account.</p>
-              <form onSubmit={signIn} className="auth-actions">
-                <fieldset disabled={pending} className="auth-fields">
-                  <div>
-                    <label htmlFor="email" className="auth-label">Email address</label>
-                    <input id="email" name="email" type="email" autoComplete="username" required maxLength={254} className="field-control" />
-                  </div>
-                  <div>
-                    <label htmlFor="password" className="auth-label">Password</label>
-                    <div className="password-field">
-                      <input id="password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required maxLength={72} className="field-control" />
-                      <button type="button" className="password-toggle" aria-controls="password" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>
-                        {showPassword ? 'Hide' : 'Show'}
-                      </button>
-                    </div>
-                  </div>
-                  <button type="submit" className="action-button">{pending ? 'Signing in…' : 'Sign in'}</button>
-                </fieldset>
-                <p role="status" className="sr-only">{pending ? 'Signing in' : ''}</p>
-                <div className="auth-feedback">
-                  {error && <p role="alert" className="auth-error">{error}</p>}
-                </div>
-              </form>
-            </>
-          )}
-        </div>
-      </main>
-      <InterviewPreview />
-    </div>
-  )
+  async function authenticate(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const email = form.get('email').trim()
+    const password = form.get('password')
+    if (register && password !== form.get('confirmation')) {
+      setError('Passwords must match.')
+      return
+    }
+    let accountCreated = false
+    setPending(true)
+    setError('')
+    try {
+      if (register) {
+        await api('/register', null, {
+          method: 'POST',
+          data: { name: form.get('name').trim(), email, password },
+        })
+        accountCreated = true
+        setRegister(false)
+      }
+      const { token, needsOnboarding } = await api('/login', null, {
+        method: 'POST',
+        data: { email, password },
+      })
+      if (!token) throw new Error()
+      if (needsOnboarding || accountCreated) location.hash = '/onboarding'
+      else if (location.hash === '#/signin' || location.hash === '#/signup') location.hash = '/dashboard'
+      setOnboarding(needsOnboarding || accountCreated)
+      setSession({ email, token })
+    } catch (err) {
+      setError(
+        accountCreated
+          ? 'Your account was created. Sign in to continue.'
+          : err.status === 409
+            ? 'An account already uses that email. Sign in instead.'
+            : err.status === 401
+              ? 'Email or password is incorrect.'
+              : err.status === 400
+                ? 'Check the fields and try again.'
+                : 'Could not connect to your account. Try again.'
+      )
+    } finally {
+      setPending(false)
+    }
+  }
+
+  if (session && onboarding) {
+    return <OnboardingPage token={session.token} onContinue={file => {
+      location.hash = file ? '#/resume' : '#/dashboard'
+      setOnboarding(false)
+    }} />
+  }
+
+  if (session) {
+    return (
+      <StudentWorkspace
+        session={session}
+        onSignOut={() => {
+          setSession(null)
+          setView('landing')
+          setRegister(false)
+          location.hash = '#/'
+        }}
+      />
+    )
+  }
+
+  if (view === 'landing') {
+    return (
+      <LandingPage
+        onOpenSignIn={() => openAuth(false)}
+        onOpenSignUp={() => openAuth(true)}
+      />
+    )
+  }
+
+  return <AuthPage key={String(register)} register={register} pending={pending} error={error}
+    onSubmit={authenticate} onGoogle={authenticateGoogle} onSwitch={() => openAuth(!register)} onHome={openLanding} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)
