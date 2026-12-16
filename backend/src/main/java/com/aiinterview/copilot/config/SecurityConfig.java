@@ -43,7 +43,7 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/users/register",
-                                "/api/users/login"
+                                "/api/users/login", "/api/users/login/google"
                         ).permitAll().anyRequest().authenticated()
                 )
 

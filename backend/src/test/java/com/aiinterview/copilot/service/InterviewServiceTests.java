@@ -53,7 +53,7 @@ class InterviewServiceTests {
     private final GeminiService gemini = mock(GeminiService.class);
     private final ResumeAnalysisRepository resumes = mock(ResumeAnalysisRepository.class);
     private final KnowledgeRetrievalService knowledge = mock(KnowledgeRetrievalService.class);
-    private final InterviewService service = new InterviewService(repository, gemini, mongo, resumes, knowledge);
+    private final InterviewService service = new InterviewService(repository, gemini, mongo, resumes, knowledge, mock(CodingJudge.class));
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final AtomicReference<Interview> stored = new AtomicReference<>();
     private final User owner = user("owner");
@@ -375,7 +375,9 @@ class InterviewServiceTests {
 
     @Test
     void rejectsInvalidRoleOrDescriptionAndKeepsOlderClientsOnTheOriginalFlow() throws Exception {
-        assertStatus(HttpStatus.BAD_REQUEST, () -> service.startInterview(owner, 2, "OTHER", null));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> service.startInterview(owner, 2, "a".repeat(121), null));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> service.startInterview(owner, 2, "Role" + (char) 0, null));
+        assertStatus(HttpStatus.BAD_REQUEST, () -> service.startInterview(owner, 2, "   ", "SQL"));
         assertStatus(HttpStatus.BAD_REQUEST, () -> service.startInterview(owner, 2, null, "SQL"));
         assertStatus(HttpStatus.BAD_REQUEST,
                 () -> service.startInterview(owner, 2, "JAVA_BACKEND_DEVELOPER", "a".repeat(4001)));
@@ -389,7 +391,87 @@ class InterviewServiceTests {
         assertThat(next.getNextQuestion().getQuestion()).isEqualTo("Next?");
         assertThat(next.getNextQuestion().getFollowUp()).isNull();
         verifyNoInteractions(resumes);
+        verify(gemini, never()).generateCustomRoleQuestion(any());
         verify(gemini, never()).generateRoleQuestion(any());
+    }
+
+    @Test
+    void customRoleUsesSavedRoleJobDescriptionAndSanitizedResumeContext() throws Exception {
+        var resume = new ResumeAnalysis();
+        resume.setSkills(List.of("React", "TypeScript", "candidate@example.test"));
+        var project = new com.aiinterview.copilot.dto.ResumeProject();
+        project.setName("Student Portal");
+        project.setTechnologies(List.of("React", "Vite"));
+        project.setDescription(List.of("Built accessible forms with state management."));
+        resume.setProjects(List.of(project));
+        when(resumes.findByUserId("owner")).thenReturn(Optional.of(resume));
+        when(gemini.generateCustomRoleQuestion(any())).thenAnswer(call -> {
+            GeminiService.CustomRoleContext ctx = call.getArgument(0);
+            return new InterviewQuestionResponse(
+                    "Question for " + ctx.role() + " #" + ctx.askedQuestions().size(),
+                    "Frontend",
+                    "Medium");
+        });
+
+        var start = service.startInterview(owner, 3, "  Frontend Developer  ",
+                "  Build accessible React components and hooks.  ");
+        assertThat(start.getRole()).isEqualTo("Frontend Developer");
+        assertThat(start.getNextQuestion().getQuestion()).isEqualTo("Question for Frontend Developer #0");
+
+        var reload = service.getLiveInterviewResponse(owner, "session");
+        assertThat(reload.getRole()).isEqualTo("Frontend Developer");
+        assertThat(reload.getNextQuestion().getQuestionId()).isEqualTo(start.getNextQuestion().getQuestionId());
+        assertThat(service.results(owner, "session").jobDescription())
+                .isEqualTo("Build accessible React components and hooks.");
+
+        var step1 = service.submitAnswer(owner, roleAnswer(reload, "I use useEffect cleanup and React state."));
+        assertThat(step1.getNextQuestion().getQuestion()).isEqualTo("Question for Frontend Developer #1");
+
+        var captor = org.mockito.ArgumentCaptor.forClass(GeminiService.CustomRoleContext.class);
+        verify(gemini, times(2)).generateCustomRoleQuestion(captor.capture());
+        var firstCtx = captor.getAllValues().getFirst();
+        assertThat(firstCtx.role()).isEqualTo("Frontend Developer");
+        assertThat(firstCtx.jobDescription()).isEqualTo("Build accessible React components and hooks.");
+        assertThat(firstCtx.resumeContext()).anyMatch(item -> item.contains("React") && item.contains("[email]"));
+        assertThat(firstCtx.resumeContext().toString()).doesNotContain("candidate@example.test");
+        assertThat(firstCtx.recentTurns()).isEmpty();
+
+        var secondCtx = captor.getAllValues().get(1);
+        assertThat(secondCtx.recentTurns()).hasSize(1);
+        assertThat(secondCtx.recentTurns().getFirst().answer()).contains("useEffect cleanup");
+        assertThat(secondCtx.askedQuestions()).containsExactly("Question for Frontend Developer #0");
+
+        verifyNoInteractions(knowledge);
+        verify(gemini, never()).generateRoleQuestion(any());
+        verify(gemini, never()).generateRoleQuestion(any(), anyList());
+    }
+
+    @Test
+    void customRoleWithoutJobDescriptionAndRetryPreservesSavedContext() throws Exception {
+        when(resumes.findByUserId("owner")).thenReturn(Optional.empty());
+        when(gemini.generateCustomRoleQuestion(any()))
+                .thenReturn(new InterviewQuestionResponse("Custom opening?", "Product", "Easy"))
+                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .thenReturn(new InterviewQuestionResponse("Custom follow-up?", "Product", "Medium"));
+
+        var start = service.startInterview(owner, 2, "Product Analyst", null);
+        assertThat(start.getRole()).isEqualTo("Product Analyst");
+        assertThat(service.results(owner, "session").jobDescription()).isNull();
+
+        var request = roleAnswer(start, "I track funnel drop-off cohorts.");
+        assertStatus(HttpStatus.SERVICE_UNAVAILABLE, () -> service.submitAnswer(owner, request));
+        var evaluatedAt = service.results(owner, "session").answers().getFirst().getEvaluatedAt();
+
+        allowRetry();
+        var resumed = service.retry(owner, "session", request.getQuestionId());
+        assertThat(resumed.getRole()).isEqualTo("Product Analyst");
+        assertThat(resumed.getNextQuestion().getQuestion()).isEqualTo("Custom follow-up?");
+        assertThat(service.results(owner, "session").answers().getFirst().getEvaluatedAt()).isEqualTo(evaluatedAt);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(GeminiService.CustomRoleContext.class);
+        verify(gemini, times(3)).generateCustomRoleQuestion(captor.capture());
+        assertThat(captor.getAllValues().get(1)).isEqualTo(captor.getAllValues().get(2));
+        verify(gemini, times(1)).evaluateInterviewAnswer("Custom opening?", request.getAnswer());
     }
 
     @Test

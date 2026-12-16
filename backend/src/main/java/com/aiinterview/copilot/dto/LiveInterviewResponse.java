@@ -23,4 +23,6 @@ public class LiveInterviewResponse {
     private Instant retryAvailableAt;
     private String abandonReason;
     private String role;
+    private InterviewRound round;
+    private boolean proctored;
 }

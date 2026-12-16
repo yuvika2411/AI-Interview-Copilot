@@ -1,6 +1,7 @@
 package com.aiinterview.copilot.entity;
 
 import com.aiinterview.copilot.dto.ResumeEducation;
+import com.aiinterview.copilot.dto.ResumeAnalysisResponse;
 import com.aiinterview.copilot.dto.ResumeExperience;
 import com.aiinterview.copilot.dto.ResumeProject;
 import lombok.AllArgsConstructor;
@@ -20,6 +21,9 @@ public class ResumeAnalysis {
     @Id
     private String id;
     private String userId;
+    private String sourceFingerprint;
+    private ResumeAnalysisResponse confirmedProfile;
+    private String targetRole;
     private String name;
     private String email;
     private List<String> skills;
@@ -28,5 +32,10 @@ public class ResumeAnalysis {
     private List<ResumeProject> projects;
     private List<String> certifications;
     private List<String> achievements;
+    private List<String> professionalLinks;
+
+    public boolean isFor(User user) {
+        return java.util.Objects.equals(sourceFingerprint, user.getResumeFingerprint());
+    }
 
 }

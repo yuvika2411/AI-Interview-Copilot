@@ -13,9 +13,14 @@ import java.util.stream.Stream;
 final class JavaBackendInterview {
 
     static final String ROLE = "JAVA_BACKEND_DEVELOPER";
+    static final String DISPLAY_NAME = "Java Backend Developer";
     private static final int MAX_QUESTION_CONTEXT = 400;
 
     private JavaBackendInterview() {
+    }
+
+    static boolean isJavaPreset(String role) {
+        return ROLE.equalsIgnoreCase(role) || DISPLAY_NAME.equalsIgnoreCase(role);
     }
 
     static List<String> relevantSkills(List<String> resumeSkills) {
@@ -47,7 +52,7 @@ final class JavaBackendInterview {
         return new QuestionContext("Java Backend Developer", nextTopic.name(), followUp, resumeSkills,
                 jobRequirements, recentTurns,
                 questions.stream().map(InterviewQuestionResponse::getQuestion)
-                        .map(JavaBackendInterview::questionContext).toList());
+                        .map(JavaBackendInterview::questionContext).toList(), interview.getDifficulty());
     }
 
     static boolean isTopic(String name) {
@@ -113,6 +118,11 @@ final class JavaBackendInterview {
     }
 
     record QuestionContext(String role, String topic, boolean followUp, List<String> resumeSkills,
-                           List<String> jobRequirements, List<Turn> recentTurns, List<String> askedQuestions) {
+                           List<String> jobRequirements, List<Turn> recentTurns, List<String> askedQuestions,
+                           com.aiinterview.copilot.dto.InterviewDifficulty difficulty) {
+        QuestionContext(String role, String topic, boolean followUp, List<String> resumeSkills,
+                        List<String> jobRequirements, List<Turn> recentTurns, List<String> askedQuestions) {
+            this(role, topic, followUp, resumeSkills, jobRequirements, recentTurns, askedQuestions, null);
+        }
     }
 }

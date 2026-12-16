@@ -1,5 +1,8 @@
 package com.aiinterview.copilot.controller;
 
+import com.aiinterview.copilot.dto.InterviewRound;
+import com.aiinterview.copilot.dto.ProctoredEvent;
+import com.aiinterview.copilot.dto.CodingPractice;
 import com.aiinterview.copilot.dto.InterviewAnswerRequest;
 import com.aiinterview.copilot.dto.InterviewHistoryEntry;
 import com.aiinterview.copilot.dto.InterviewResultsResponse;
@@ -7,7 +10,6 @@ import com.aiinterview.copilot.dto.LiveInterviewResponse;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.service.InterviewService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -27,8 +29,35 @@ public class InterviewController {
     @PostMapping("/start")
     public LiveInterviewResponse startInterview(@AuthenticationPrincipal User user, @RequestParam int totalQuestions,
                                                 @Valid @RequestBody(required = false) StartContext context) {
+        if (context != null && context.difficulty() != null) {
+            return interviewService.startInterview(user, totalQuestions, context.role(), context.jobDescription(),
+                    context.round(), !Boolean.FALSE.equals(context.useResume()), context.technicalMode(),
+                    context.proctored(), context.focus(), context.difficulty());
+        }
+        if (context != null && (context.round() != null || context.useResume() != null || context.technicalMode() != null || context.proctored())) {
+            return interviewService.startInterview(user, totalQuestions, context.role(), context.jobDescription(),
+                    context.round(), !Boolean.FALSE.equals(context.useResume()), context.technicalMode(), context.proctored(), context.focus());
+        }
         return interviewService.startInterview(user, totalQuestions,
                 context == null ? null : context.role(), context == null ? null : context.jobDescription());
+    }
+
+    @GetMapping("/capabilities")
+    public Capabilities capabilities() { return new Capabilities(interviewService.codingAvailable()); }
+
+    @PostMapping("/{interviewId}/questions/{questionId}/samples")
+    public CodingPractice.Result samples(@AuthenticationPrincipal User user, @PathVariable String interviewId,
+                                         @PathVariable String questionId, @Valid @RequestBody SampleCode code) {
+        return interviewService.runSamples(user, interviewId, questionId, code.code());
+    }
+
+    public record Capabilities(boolean codingAvailable) {}
+    public record SampleCode(@jakarta.validation.constraints.NotBlank @Size(max = 8000) String code) {}
+
+    @PostMapping("/{interviewId}/events")
+    public void recordProctoredEvent(@AuthenticationPrincipal User user, @PathVariable String interviewId,
+                                    @Valid @RequestBody ProctoredEvent event) {
+        interviewService.recordProctoredEvent(user, interviewId, event);
     }
 
     @GetMapping("/{interviewId}/live")
@@ -62,11 +91,16 @@ public class InterviewController {
 
     @GetMapping("/{interviewId}/results")
     public InterviewResultsResponse results(@AuthenticationPrincipal User user, @PathVariable String interviewId) {
-        return interviewService.results(user, interviewId);
+        var result = interviewService.results(user, interviewId);
+        if ("IN_PROGRESS".equals(result.status())) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Finish the interview to see results");
+        }
+        return result;
     }
 
-    public record StartContext(@Pattern(regexp = "JAVA_BACKEND_DEVELOPER") String role,
-                               @Size(max = 4000) String jobDescription) {
+    public record StartContext(@Size(max = 120) String role,
+                               @Size(max = 4000) String jobDescription, InterviewRound round, Boolean useResume, CodingPractice.Mode technicalMode, boolean proctored, @Size(max = 500) String focus, com.aiinterview.copilot.dto.InterviewDifficulty difficulty) {
     }
 
     public record HistoryResponse(List<InterviewHistoryEntry> interviews, int page, int size, boolean hasNext) {

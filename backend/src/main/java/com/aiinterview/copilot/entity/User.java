@@ -20,8 +20,17 @@ public class User {
     private String name;
     @Indexed(name = "user_email_unique", unique = true, collation = "{ 'locale': 'en', 'strength': 2 }")
     private String email;
+    @Indexed(name = "user_google_subject_unique", unique = true, sparse = true)
+    private String googleSubject;
     private String password;
+    private Boolean onboardingComplete;
+    private String headline;
+    private String location;
+    private String summary;
+    private java.util.List<String> skills;
+    private String photo;
     private String resumeUrl;
     private String resumePublicId;
+    private String resumeFingerprint;
     
 }

@@ -52,54 +52,237 @@ public class InterviewService {
     private final MongoTemplate mongoTemplate;
     private final ResumeAnalysisRepository resumeAnalysisRepository;
     private final KnowledgeRetrievalService knowledge;
+    private final CodingJudge judge;
 
     public InterviewService(InterviewRepository interviewRepository, GeminiService geminiService,
                             MongoTemplate mongoTemplate, ResumeAnalysisRepository resumeAnalysisRepository,
-                            KnowledgeRetrievalService knowledge) {
+                            KnowledgeRetrievalService knowledge, CodingJudge judge) {
         this.interviewRepository = interviewRepository;
         this.geminiService = geminiService;
         this.mongoTemplate = mongoTemplate;
         this.resumeAnalysisRepository = resumeAnalysisRepository;
         this.knowledge = knowledge;
+        this.judge = judge;
     }
 
     public LiveInterviewResponse startInterview(User user, int totalQuestions, String role, String jobDescription) {
+        return startInterview(user, totalQuestions, role, jobDescription, null, true, null, false, null);
+    }
+
+    public LiveInterviewResponse startInterview(User user, int totalQuestions, String role, String jobDescription,
+                                                InterviewRound round, boolean useResume, CodingPractice.Mode mode, boolean proctored, String focus) {
+        return startInterview(user, totalQuestions, role, jobDescription, round, useResume, mode, proctored, focus, null);
+    }
+
+    public LiveInterviewResponse startInterview(User user, int totalQuestions, String role, String jobDescription,
+                                                InterviewRound round, boolean useResume, CodingPractice.Mode mode,
+                                                boolean proctored, String focus, com.aiinterview.copilot.dto.InterviewDifficulty difficulty) {
         if (totalQuestions < 1 || totalQuestions > 20) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Total questions must be between 1 and 20");
         }
 
         Interview interview = new Interview();
         interview.setUserId(user.getId());
-        configureRole(interview, role, jobDescription);
+        interview.setRound(round);
+        interview.setDifficulty(difficulty);
+        interview.setProctored(proctored);
+        interview.setFocus(focus == null ? null : focus.strip());
+        if (mode != null) {
+            if (round != InterviewRound.TECHNICAL) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question mix is available for Technical only");
+            }
+            List<CodingPractice.Kind> plan;
+            try {
+                plan = CodingPractice.plan(mode, totalQuestions);
+            } catch (IllegalArgumentException ex) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
+            }
+            long codingCount = plan.stream().filter(kind -> kind == CodingPractice.Kind.CODING).count();
+            if (codingCount > CodingProblems.count()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use up to two coding problems per interview");
+            }
+            if (codingCount > 0 && !codingAvailable()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "The isolated code runner is unavailable");
+            }
+            interview.setQuestionPlan(plan);
+        }
+        configureRole(user, interview, role, jobDescription, useResume);
         interview.setTotalQuestions(totalQuestions);
         interview.setStatus(IN_PROGRESS);
         interview.setRevision(0L);
         interview.setQuestions(new ArrayList<>());
         interview.setAnswers(new ArrayList<>());
-        interview.getQuestions().add(role == null ? newQuestion(geminiService.generateFirstInterviewQuestion())
-                : firstRoleQuestion(interview));
+        if (isCoding(interview, 0)) {
+            interview.getQuestions().add(codingQuestion(interview, 0));
+        } else interview.getQuestions().add(interview.getRole() == null && round == null && difficulty == null
+                ? newQuestion(geminiService.generateFirstInterviewQuestion())
+                : usesJavaGrounding(interview)
+                    ? firstRoleQuestion(interview)
+                    : firstCustomRoleQuestion(interview));
         interview.setStartedAt(now());
         interview.setQuestionStartedAt(interview.getStartedAt());
         return live(interviewRepository.insert(interview));
     }
 
-    private void configureRole(Interview interview, String role, String description) {
+    private void configureRole(User user, Interview interview, String role, String description, boolean useResume) {
         if (description != null && (description.length() > 4000 || description.chars()
                 .anyMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\r' && ch != '\t'))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid job description");
         }
+        if (role != null && role.chars().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid target role");
+        }
+        String normalizedRole = role == null || role.isBlank() ? null : role.strip();
+        if (normalizedRole != null && normalizedRole.length() > 120) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Target role must be 120 characters or fewer");
+        }
         String jobDescription = description == null || description.isBlank() ? null : description.strip();
-        if (role == null && jobDescription == null) {
+        if (normalizedRole == null && jobDescription == null && interview.getRound() == null && interview.getDifficulty() == null) {
             return;
         }
-        if (!JavaBackendInterview.ROLE.equals(role)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select JAVA_BACKEND_DEVELOPER");
+        if (normalizedRole == null && jobDescription != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select a target role before adding a job description");
         }
-        var skills = resumeAnalysisRepository.findByUserId(interview.getUserId())
-                .map(ResumeAnalysis::getSkills).orElse(List.of());
-        interview.setRole(role);
+        var analysis = useResume ? resumeAnalysisRepository.findByUserId(interview.getUserId()).filter(saved -> saved.isFor(user)) : java.util.Optional.<ResumeAnalysis>empty();
+        if (normalizedRole != null && JavaBackendInterview.isJavaPreset(normalizedRole)) {
+            var skills = analysis.map(saved -> saved.getConfirmedProfile() == null
+                    ? saved.getSkills() : saved.getConfirmedProfile().getSkills()).orElse(List.of());
+            interview.setRole(JavaBackendInterview.ROLE);
+            interview.setJobDescription(jobDescription);
+            interview.setRoleResumeSkills(JavaBackendInterview.relevantSkills(skills));
+            interview.setCustomResumeContext(analysis.map(InterviewService::customResumeContext).orElse(List.of()));
+            return;
+        }
+        interview.setRole(normalizedRole);
         interview.setJobDescription(jobDescription);
-        interview.setRoleResumeSkills(JavaBackendInterview.relevantSkills(skills));
+        interview.setCustomResumeContext(analysis.map(InterviewService::customResumeContext).orElse(List.of()));
+    }
+
+    private static List<String> customResumeContext(ResumeAnalysis analysis) {
+        if (analysis.getConfirmedProfile() != null) {
+            var confirmed = analysis.getConfirmedProfile();
+            var corrected = new ResumeAnalysis();
+            corrected.setSkills(confirmed.getSkills());
+            corrected.setProjects(confirmed.getProjects());
+            corrected.setExperience(confirmed.getExperience());
+            return customResumeContext(corrected);
+        }
+        List<String> context = new ArrayList<>();
+        if (analysis.getSkills() != null && !analysis.getSkills().isEmpty()) {
+            String skills = analysis.getSkills().stream()
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(StudentPracticeService::context)
+                    .limit(20)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            if (!skills.isBlank()) {
+                context.add(bound("Skills: " + skills, 300));
+            }
+        }
+        if (analysis.getProjects() != null) {
+            analysis.getProjects().stream().limit(4).forEach(project -> {
+                if (project.getName() != null && !project.getName().isBlank()) {
+                    String summary = "Project: " + StudentPracticeService.context(project.getName());
+                    if (project.getTechnologies() != null && !project.getTechnologies().isEmpty()) {
+                        summary += " (" + String.join(", ", project.getTechnologies().stream().limit(6).toList()) + ")";
+                    }
+                    context.add(bound(summary, 250));
+                }
+                if (project.getDescription() != null) {
+                    project.getDescription().stream()
+                            .filter(b -> b != null && !b.isBlank())
+                            .limit(2)
+                            .forEach(b -> context.add(bound("Project detail: " + StudentPracticeService.context(b), 250)));
+                }
+            });
+        }
+        if (analysis.getExperience() != null) {
+            analysis.getExperience().stream().limit(4).forEach(exp -> {
+                if (exp.getTitle() != null && !exp.getTitle().isBlank()) {
+                    context.add(bound("Experience: " + StudentPracticeService.context(exp.getTitle()), 200));
+                }
+                if (exp.getDescription() != null) {
+                    exp.getDescription().stream()
+                            .filter(b -> b != null && !b.isBlank())
+                            .limit(2)
+                            .forEach(b -> context.add(bound("Experience detail: " + StudentPracticeService.context(b), 250)));
+                }
+            });
+        }
+        return context.stream().limit(15).toList();
+    }
+
+    private static String bound(String text, int max) {
+        if (text == null) return "";
+        return text.length() <= max ? text : text.substring(0, max);
+    }
+
+    public void recordProctoredEvent(User user, String id, ProctoredEvent event) {
+        var interview = load(user, id);
+        if (!interview.isProctored() || !IN_PROGRESS.equals(interview.getStatus())) return;
+        var query = Query.query(Criteria.where("id").is(id).and("userId").is(user.getId()).and("status").is(IN_PROGRESS)
+                .and("proctoredEvents.id").ne(event.id()).and("proctoredEvents.99").exists(false));
+        var recorded = new ProctoredEvent.Recorded(event.id(), event.signals().stream().distinct().toList(), Instant.now());
+        mongoTemplate.updateFirst(query, new Update().push("proctoredEvents", recorded), Interview.class);
+    }
+
+    public boolean codingAvailable() { return judge.available(); }
+
+    public CodingPractice.Result runSamples(User user, String id, String questionId, String code) {
+        var interview = expireIfNeeded(load(user, id));
+        requireActiveQuestion(interview, questionId);
+        var problem = currentQuestion(interview).getCodingProblem();
+        if (problem == null || pendingAnswer(interview) != null) {
+            throw conflict("Samples can only run for an unanswered coding question");
+        }
+        return judge.run(user.getId(), problem, code, true);
+    }
+
+    private boolean isCoding(Interview interview, int index) {
+        return interview.getQuestionPlan() != null && interview.getQuestionPlan().get(index) == CodingPractice.Kind.CODING;
+    }
+
+    private InterviewQuestionResponse codingQuestion(Interview interview, int index) {
+        int problemIndex = (int) interview.getQuestionPlan().subList(0, index).stream()
+                .filter(kind -> kind == CodingPractice.Kind.CODING).count();
+        var problem = CodingProblems.problem(problemIndex);
+        var question = newQuestion(new InterviewQuestionResponse(problem.title(), "Coding", "Easy"));
+        question.setKind(CodingPractice.Kind.CODING);
+        question.setCodingProblem(problem);
+        return question;
+    }
+
+    private boolean usesJavaGrounding(Interview interview) {
+        return JavaBackendInterview.ROLE.equals(interview.getRole())
+                && (interview.getRound() == null || interview.getRound() == InterviewRound.TECHNICAL);
+    }
+
+    private InterviewQuestionResponse firstCustomRoleQuestion(Interview interview) {
+        try {
+            return newQuestion(geminiService.generateCustomRoleQuestion(customRoleContext(interview)));
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not generate the first question");
+        }
+    }
+
+    private InterviewQuestionResponse nextCustomRoleQuestion(Interview interview) throws IOException {
+        return newQuestion(geminiService.generateCustomRoleQuestion(customRoleContext(interview)));
+    }
+
+    private GeminiService.CustomRoleContext customRoleContext(Interview interview) {
+        var answers = interview.getAnswers() == null ? List.<InterviewAnswer>of() : interview.getAnswers();
+        var recentTurns = answers.subList(Math.max(0, answers.size() - 2), answers.size()).stream()
+                .map(ans -> new GeminiService.TurnContext(
+                        bound(ans.getQuestion(), 400),
+                        bound(StudentPracticeService.context(ans.getAnswer() == null ? "" : ans.getAnswer()), 800)))
+                .toList();
+        var asked = interview.getQuestions() == null ? List.<String>of()
+                : interview.getQuestions().stream().map(q -> bound(q.getQuestion(), 400)).toList();
+        return new GeminiService.CustomRoleContext(
+                interview.getRole(),
+                interview.getJobDescription(),
+                interview.getCustomResumeContext() == null ? List.of() : interview.getCustomResumeContext(),
+                recentTurns,
+                asked, interview.getRound(), interview.getFocus(), interview.getDifficulty());
     }
 
     private InterviewQuestionResponse firstRoleQuestion(Interview interview) {
@@ -203,7 +386,7 @@ public class InterviewService {
             Interview interview = expireIfNeeded(stored);
             return new InterviewHistoryEntry(interview.getId(), interview.getStatus(), interview.getStartedAt(),
                         interview.getCompletedAt(), interview.getAbandonedAt(), interview.getTotalQuestions(),
-                        interview.getAnsweredQuestions(), interview.getOverallScore(), interview.getRole());
+                        interview.getAnsweredQuestions(), interview.getOverallScore(), interview.getRole(), interview.getRound());
         });
     }
 
@@ -213,7 +396,8 @@ public class InterviewService {
                 interview.getCompletedAt(), interview.getAbandonedAt(), interview.getAbandonReason(),
                 interview.getTotalQuestions(), interview.getAnsweredQuestions(), interview.getOverallScore(),
                 interview.getQuestions(), interview.getAnswers(), interview.getRole(), interview.getJobDescription(),
-                summarizePerformance(interview));
+                summarizePerformance(interview), interview.getRound(),
+                interview.getProctoredEvents() == null ? List.of() : interview.getProctoredEvents());
     }
 
     private InterviewPerformanceSummary summarizePerformance(Interview interview) {
@@ -258,7 +442,8 @@ public class InterviewService {
     private LiveInterviewResponse process(Interview interview, InterviewAnswer answer) {
         try {
             if (PENDING.equals(answer.getStatus())) {
-                evaluate(answer);
+                if (currentQuestion(interview).getCodingProblem() == null) evaluate(interview, answer);
+                else evaluateCode(interview.getUserId(), currentQuestion(interview).getCodingProblem(), answer);
                 interview.setProcessingUntil(now().plusSeconds(LEASE_SECONDS));
                 saveProgress(interview);
             }
@@ -270,9 +455,13 @@ public class InterviewService {
                 interview.setCompletedAt(now());
                 interview.setQuestionStartedAt(null);
             } else {
-                var next = interview.getRole() == null
+                int index = interview.getCurrentQuestionIndex() + 1;
+                var next = isCoding(interview, index) ? codingQuestion(interview, index)
+                        : interview.getRole() == null && interview.getRound() == null && interview.getDifficulty() == null
                         ? newQuestion(geminiService.generateNextInterviewQuestion(answer.getQuestion(), answer.getAnswer()))
-                        : nextRoleQuestion(interview);
+                        : usesJavaGrounding(interview)
+                            ? nextRoleQuestion(interview)
+                            : nextCustomRoleQuestion(interview);
                 interview.getQuestions().add(next);
                 interview.setPendingGrounding(null);
                 interview.setCurrentQuestionIndex(interview.getCurrentQuestionIndex() + 1);
@@ -293,8 +482,19 @@ public class InterviewService {
         }
     }
 
-    private void evaluate(InterviewAnswer answer) throws IOException {
-        var evaluation = geminiService.evaluateInterviewAnswer(answer.getQuestion(), answer.getAnswer());
+    private void evaluateCode(String owner, CodingPractice.Problem problem, InterviewAnswer answer) {
+        var result = judge.run(owner, problem, answer.getAnswer(), false);
+        answer.setCodingResult(result);
+        answer.setScore(10.0 * result.passed() / result.total());
+        answer.setFeedback("Graded tests passed: " + result.passed() + " of " + result.total());
+        answer.setEvaluatedAt(now());
+        answer.setStatus(EVALUATED);
+    }
+
+    private void evaluate(Interview interview, InterviewAnswer answer) throws IOException {
+        var evaluation = interview.getRound() == null
+                ? geminiService.evaluateInterviewAnswer(answer.getQuestion(), answer.getAnswer())
+                : geminiService.evaluateInterviewAnswer(answer.getQuestion(), answer.getAnswer(), interview.getRound());
         InterviewRubricScores rubric = evaluation.getRubricScores();
         answer.setScore(rubric.average());
         answer.setRubricScores(rubric);
@@ -413,6 +613,7 @@ public class InterviewService {
 
     private InterviewQuestionResponse newQuestion(InterviewQuestionResponse question) {
         question.setQuestionId(UUID.randomUUID().toString());
+        question.setKind(CodingPractice.Kind.FUNDAMENTALS);
         return question;
     }
 
@@ -424,7 +625,7 @@ public class InterviewService {
                 active && pending == null ? deadlineInstant(deadline(interview)) : null,
                 pending == null ? null : pending.getQuestionId(), pending == null ? null : pending.getStatus(),
                 pending == null ? null : deadlineInstant(interview.getProcessingUntil()),
-                interview.getAbandonReason(), interview.getRole());
+                interview.getAbandonReason(), interview.getRole(), interview.getRound(), interview.isProctored());
     }
 
     private Instant deadlineInstant(LocalDateTime deadline) {

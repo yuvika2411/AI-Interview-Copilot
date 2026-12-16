@@ -3,6 +3,7 @@ package com.aiinterview.copilot.controller;
 import com.aiinterview.copilot.dto.*;
 import com.aiinterview.copilot.entity.User;
 import com.aiinterview.copilot.service.UserService;
+import com.aiinterview.copilot.service.GoogleSignIn;
 import jakarta.validation.Valid;
 
 import java.io.IOException;
@@ -16,8 +17,10 @@ import org.springframework.web.bind.annotation.*;
 public class UserController {
 
     private final UserService userService;
-    public UserController(UserService userService) {
+    private final GoogleSignIn googleSignIn;
+    public UserController(UserService userService, GoogleSignIn googleSignIn) {
         this.userService = userService;
+        this.googleSignIn = googleSignIn;
     }
 
     @PostMapping("/register")
@@ -34,6 +37,11 @@ public class UserController {
         return ResponseEntity
                 .status((HttpStatus.OK))
                 .body(loginResponse);
+    }
+
+    @PostMapping("/login/google")
+    public GoogleSignIn.Result google(@Valid @RequestBody GoogleSignIn.Request request) {
+        return googleSignIn.login(request);
     }
 
     @GetMapping("/profile")
@@ -53,6 +61,22 @@ public class UserController {
         return ResponseEntity.ok(response);
 
     }
+
+    @PutMapping("/profile/onboarding")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void finishOnboarding(@AuthenticationPrincipal User user) {
+        userService.finishOnboarding(user);
+    }
+
+    @PutMapping("/profile/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changePassword(@AuthenticationPrincipal User user, @Valid @RequestBody PasswordChange request) {
+        userService.changePassword(user, request.current(), request.replacement());
+    }
+
+    public record PasswordChange(
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 72) String current,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(min = 6, max = 72) String replacement) {}
 
     @DeleteMapping("/profile")
     public ResponseEntity<String> deleteProfile(@AuthenticationPrincipal User user) throws IOException {

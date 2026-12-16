@@ -12,6 +12,7 @@ public class InterviewAnswer {
 
     private String question;
     private String answer;
+    private com.aiinterview.copilot.dto.CodingPractice.Result codingResult;
     private Double score;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private InterviewRubricScores rubricScores;

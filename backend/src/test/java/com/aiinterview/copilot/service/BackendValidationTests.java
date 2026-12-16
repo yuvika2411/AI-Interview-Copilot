@@ -82,7 +82,8 @@ class BackendValidationTests {
         UserRepository users = mock(UserRepository.class);
         PasswordEncoder passwords = mock(PasswordEncoder.class);
         var service = new UserService(users, passwords, mock(JwtService.class), mock(AuthenticationManager.class),
-                mock(ResumeService.class), mock(InterviewRepository.class));
+                mock(ResumeService.class), mock(InterviewRepository.class), mock(StudentPracticeService.class),
+                mock(org.springframework.data.mongodb.core.MongoTemplate.class));
         var request = new RegisterRequest();
         request.setName("Student");
         request.setEmail("Student@Example.Test");
@@ -101,7 +102,8 @@ class BackendValidationTests {
         var resumes = mock(ResumeService.class);
         var interviews = mock(InterviewRepository.class);
         var service = new UserService(users, mock(PasswordEncoder.class), mock(JwtService.class),
-                mock(AuthenticationManager.class), resumes, interviews);
+                mock(AuthenticationManager.class), resumes, interviews, mock(StudentPracticeService.class),
+                mock(org.springframework.data.mongodb.core.MongoTemplate.class));
         var user = new User();
         user.setId("user-id");
         doThrow(new IOException("synthetic storage error")).doNothing().when(resumes).deleteResume(user);
