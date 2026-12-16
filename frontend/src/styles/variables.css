@@ -1,0 +1,51 @@
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../assets/fonts/manrope.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url('../assets/fonts/dm-sans.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Instrument Serif';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/instrument-serif-italic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono.woff2') format('woff2');
+}
+
+:root {
+  --bg: #151311;
+  --bg2: #211D19;
+  --surface: #2B2622;
+  --surface2: #342E29;
+  --accent: #F4AE7D;
+  --accent2: #D67B50;
+  --text: #F1E7D8;
+  --muted: #BDB0A1;
+  --border: #403832;
+  --line: #312B26;
+  --ok: #A9C29B;
+  --bad: #E58F7E;
+  --head: 'Manrope', system-ui, sans-serif;
+  --sans: 'DM Sans', system-ui, sans-serif;
+  --serif: 'Instrument Serif', Georgia, serif;
+  --mono: 'JetBrains Mono', monospace;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
